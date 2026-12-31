@@ -17,6 +17,21 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: runner-only
+          MYSQL_DATABASE: astra_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s --health-timeout=5s --health-retries=24
+    env:
+      DATABASE_URL: mysql://root:runner-only@127.0.0.1:3306/astra_test
+      TEST_DATABASE_URL: mysql://root:runner-only@127.0.0.1:3306/astra_test
+      DEMO: 'true'
     outputs:
       ready: ${{ steps.package.outputs.ready }}
     steps:
@@ -63,10 +78,13 @@ jobs:
         if: steps.source.outputs.app == 'true'
         run: |
           npm ci
-          npm run lint --if-present
-          npm run typecheck --if-present
-          npm test
+          npm run lint
+          npm run typecheck
+          npm run migrate
           npm run build
+          npx playwright install --with-deps chromium --only-shell
+          npm run e2e
+          npm test
           test -d dist
           test ! -L dist
           find dist -type f -size +0c -print -quit | grep -q .
@@ -79,7 +97,7 @@ jobs:
         id: package
         if: github.event_name == 'workflow_dispatch' && steps.source.outputs.app == 'true'
         run: |
-          tar -czf ci-marketing.tar.gz -C dist .
+          tar --exclude=node_modules -czf ci-marketing.tar.gz dist apps packages database n8n package*.json tsconfig.json Dockerfile compose.yaml .env.example README.md tools-setup.mjs
           sha256sum ci-marketing.tar.gz > SHA256SUMS
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
