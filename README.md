@@ -26,7 +26,7 @@ npm run build
 npm start
 ```
 
-Run `npm run worker` in a second terminal. Rebuild after changing the frontend. `npm run dev` watches the API. Prisma deploys the versioned SQL in database/migrations. The API uses parameterized mysql2 queries. For a fresh real workspace use a separate empty database, DEMO=false, NODE_ENV=production, HTTPS, and a configured account relay. Never seed production. Set the desired workspace time zone at signup. The demo is intentionally a separate environment.
+Run `npm run worker` in a second terminal. Rebuild after changing the frontend. `npm run dev` watches the API. Prisma deploys the versioned SQL in database/migrations. The API uses parameterized mysql2 queries. For a fresh real workspace use a separate empty database, DEMO=false, NODE_ENV=production, HTTPS, and either a super admin or a configured account relay. Never seed production. Set the desired workspace time zone at signup. The demo is intentionally a separate environment.
 
 ## Managed Node hosting
 
@@ -40,7 +40,27 @@ SETUP_ON_START=true
 TRUST_PROXY=1
 ```
 
-URL-encode special characters in the password. SETUP_ON_START applies migrations at each start and, in demo mode, adds the sample data once. The host must supply PORT. Anyone with the address of a public demo can sign in as the sample owner, so never enter real records. These hosts do not keep the worker running, so research jobs stay queued.
+URL-encode special characters in the password. SETUP_ON_START applies migrations at each start and, in demo mode, adds the sample data once. The host must supply PORT. Anyone with the address of a public demo can sign in as the sample owner, so never enter real records. 
+For real data, use a different empty database and these variables instead.
+
+```sh
+DATABASE_URL=mysql://USER:PASSWORD@127.0.0.1:3306/DATABASE
+DEMO=false
+NODE_ENV=production
+SETUP_ON_START=true
+WORKER_IN_APP=true
+TRUST_PROXY=1
+SUPER_ADMIN_EMAIL=you@example.com
+SUPER_ADMIN_PASSWORD=
+```
+
+WORKER_IN_APP runs the worker inside the web process, because these hosts have no separate one. It stops whenever the host stops the app. The log prints how many forwarded addresses requests carry. Set TRUST_PROXY to that number, or sign-in limits count the proxy instead of the visitor.
+
+## Super admin
+
+Set SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD (12 to 128 characters) and restart the API. It creates that login as the owner of a new workspace, in UTC until changed under Settings. The variables win at every start, so changing the password there and restarting replaces a lost password and signs out open sessions. Changing the email creates another super admin and leaves the earlier account as an ordinary owner. Problems are logged as `Super admin not set up`.
+
+No email service is needed. Without ACCOUNT_RELAY, public signup is closed and Invite teammate shows a code to send privately. A new teammate enters it under **Join with invitation** and chooses a password. Under Team, the super admin can also create a 30-minute reset code for a teammate, who enters it under **Confirm code**.
 
 ## Verification and delivery
 

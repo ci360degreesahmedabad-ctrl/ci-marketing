@@ -179,6 +179,7 @@ function App() {
       tell("Saved");
       if (after) after(out);
       else if (out.token) open("Invitation code", out);
+      else if (out.reset) open("Reset code", out);
     } catch (e) {
       warn((e as Error).message);
       document.querySelector("dialog")?.scrollTo(0, 0);

@@ -252,6 +252,17 @@ function Editor({ item: c, data, save, open }: Props) {
     </>
   );
 }
+function Code({ code, note }: { code: string; note: string }) {
+  return (
+    <>
+      <p>{note}</p>
+      <p className="pre">{code}</p>
+      <button onClick={() => navigator.clipboard.writeText(code)}>
+        Copy code
+      </button>
+    </>
+  );
+}
 export function Forms(props: Props) {
   const { item: r, kind, data, save, go } = props;
   const [evening, toggle] = useState(false);
@@ -465,17 +476,24 @@ export function Forms(props: Props) {
       );
     case "Invitation code":
       return (
-        <p>
-          Demo invitation · valid for 48 hours
-          <br />
-          {r.token}
-        </p>
+        <Code
+          code={r.token}
+          note="Valid for 48 hours. Send it privately. Your teammate opens this site, chooses Join with invitation, and sets their own password."
+        />
+      );
+    case "Reset code":
+      return (
+        <Code
+          code={r.reset}
+          note="Valid for 30 minutes. Send it privately. Your teammate opens this site, chooses Confirm code, and enters it with a new password."
+        />
       );
     case "Settings":
       return (
         <>
           <h3>
-            {data.user.name} · {data.user.role}
+            {data.user.name} ·{" "}
+            {data.user.superAdmin ? "super admin" : data.user.role}
           </h3>
           {data.user.memberships.map((m: Row) => (
             <button

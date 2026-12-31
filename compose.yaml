@@ -40,6 +40,8 @@ services:
     <<: *app
     environment:
       <<: *settings
+      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-}
       ACCOUNT_RELAY: ${ACCOUNT_RELAY:-}
       ACCOUNT_KEY: ${ACCOUNT_KEY:-}
       DELIVERY_ENABLED: ${DELIVERY_ENABLED:-false}

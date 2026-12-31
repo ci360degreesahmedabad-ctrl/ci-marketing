@@ -4,6 +4,8 @@ Use a dedicated environment with real data only after testing. Store configurati
 
 ## Accounts
 
+Email is optional. Without it, see Super admin in the [README](../README.md).
+
 Configure ACCOUNT_RELAY with your trusted HTTPS notification endpoint and ACCOUNT_KEY with its bearer secret. Accept JSON with email, kind (verify, reset, invite) and token. Deliver only to the supplied mailbox, never log the token, and return 2xx after accepting. Users enter the 30-minute verification or reset code under Confirm code. Invited users sign in with the invitation code within 48 hours using the matching verified account. New users first create and verify an account. A delivery outage may require a new code or invite.
 
 ## Research

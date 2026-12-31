@@ -245,6 +245,7 @@ export function Auth({ config, reload }: { config: Row; reload: () => void }) {
                 (
                   {
                     "Sign in": "login",
+                    "Join with invitation": "join",
                     "Create workspace": "signup",
                     "Request code": "request",
                     "Confirm code": "confirm",
@@ -267,6 +268,9 @@ export function Auth({ config, reload }: { config: Row; reload: () => void }) {
                 />
               </>
             )}
+            {mode === "Join with invitation" && (
+              <Field label="Invitation code" k="invite" />
+            )}
             {mode === "Confirm code" && (
               <Field label="Verification or reset code" k="token" />
             )}
@@ -286,7 +290,7 @@ export function Auth({ config, reload }: { config: Row; reload: () => void }) {
             )}
             {mode === "Sign in" && (
               <details>
-                <summary>Have an invitation?</summary>
+                <summary>Have an account and an invitation?</summary>
                 <Field label="Invitation code" k="invite" optional />
               </details>
             )}
@@ -305,7 +309,12 @@ export function Auth({ config, reload }: { config: Row; reload: () => void }) {
             </button>
           )}
           <div className="row">
-            {["Sign in", "Create workspace", "Request code", "Confirm code"]
+            {[
+              "Sign in",
+              "Join with invitation",
+              ...(config.signup ? ["Create workspace", "Request code"] : []),
+              "Confirm code",
+            ]
               .filter((x) => x !== mode)
               .map((x) => (
                 <button

@@ -499,7 +499,19 @@ export function Team({
           {[...data.team.members, ...data.team.invites].map((m) => (
             <div className="line rule" key={m.id}>
               {m.email}
-              <em>{m.expires ? "Invited" : m.role}</em>
+              <em>
+                {m.expires ? "Invited" : m.superAdmin ? "super admin" : m.role}
+              </em>
+              {data.user.superAdmin && !m.expires && m.id !== data.user.id && (
+                <button
+                  onClick={() => {
+                    if (confirm("Create a password reset code?"))
+                      save("team/" + m.id + "/reset", {});
+                  }}
+                >
+                  Reset password
+                </button>
+              )}
               {owner && m.role !== "owner" && (
                 <button
                   onClick={() => {

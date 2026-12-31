@@ -37,9 +37,10 @@ test(
     const me = (await agent.get(urlBase + "workspaces").expect(200)).body;
     const w = me.w,
       s = scope(w);
-    const other = await one("SELECT id FROM workspaces WHERE id<>? LIMIT 1", [
-      w,
-    ]);
+    const other = await one(
+      "SELECT id FROM workspaces WHERE id<>? AND demo=1 LIMIT 1",
+      [w],
+    );
     const foreign = await scope(other.id).first(
       "SELECT id FROM reps WHERE w=? LIMIT 1",
     );

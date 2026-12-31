@@ -25,6 +25,17 @@ app.use(
       process.env.NODE_ENV === "production" ? undefined : false,
   }),
 );
+// Log how many addresses proxies add, so TRUST_PROXY can be set to match.
+const chains = new Set<number>();
+app.use((req, res, next) => {
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  const n = req.get("x-forwarded-for")?.split(",").length || 0;
+  if (chains.size < 4 && !chains.has(n)) {
+    chains.add(n);
+    console.log(`Forwarded addresses: ${n}. TRUST_PROXY: ${hops}.`);
+  }
+  next();
+});
 app.get("/health", async (_req, res) => {
   await one("SELECT 1");
   res.json({ ok: true });

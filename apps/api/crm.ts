@@ -24,7 +24,15 @@ import {
   type Row,
   type Scope,
 } from "./db";
-import { editor, owner, notify, workspaceLock } from "./auth";
+import {
+  code,
+  editor,
+  mailer,
+  notify,
+  owner,
+  superAdmin,
+  workspaceLock,
+} from "./auth";
 export const crm = Router();
 export const version = z.number().int().positive();
 type Write = (s: Scope, u: Row, b: Row, key: string) => Promise<unknown>;
@@ -352,7 +360,10 @@ crm.get("/team", async (req, res) => {
           "SELECT id,email,role,expires FROM invites WHERE w=? AND used=0 AND expires>UTC_TIMESTAMP()",
         )
       : [];
-  res.json({ members, invites });
+  res.json({
+    members: members.map((m) => ({ ...m, superAdmin: superAdmin(m.email) })),
+    invites,
+  });
 });
 write("/team/invite", async (s, u, b) => {
   owner(u);
@@ -365,8 +376,15 @@ write("/team/invite", async (s, u, b) => {
     tokenHash: hash(token),
     expires: new Date(Date.now() + 172800000),
   });
+  if (demo || !mailer()) return { token };
   await notify(email, "invite", token);
-  return { token: demo ? token : undefined };
+});
+// For teammates who cannot receive a reset email.
+write("/team/:id/reset", async (s, u, _b, k) => {
+  check(superAdmin(u.email), "Super admin access required", 403);
+  const member = await s.get("members", k);
+  check(member.role !== "revoked" && !(k === u.id));
+  return { reset: await code(member.userId, "reset", s.db) };
 });
 write("/team/:id/revoke", async (s, u, b, k) => {
   owner(u);
