@@ -1,0 +1,252 @@
+import { rule, clock, day, qualify } from "../../packages/shared/index";
+import { allowed, extract, fixture, live, type Lead } from "./ai";
+import { owner, workspaceLock } from "./auth";
+import { crm, saveDeal, version, write } from "./crm";
+import {
+  check,
+  demo,
+  id,
+  normalize,
+  scope,
+  tx,
+  type Row,
+  type Scope,
+} from "./db";
+crm.get("/search-rules", async (req, res) => {
+  const s = scope(req.user.w);
+  res.json({
+    ...(await s.first("SELECT * FROM rules WHERE w=?")),
+    sources: (await s.list("SELECT url FROM sources WHERE w=?")).map(
+      (x) => x.url,
+    ),
+  });
+});
+write("/search-rules", async (s, u, b) => {
+  owner(u);
+  const { sources, ...fields } = rule.parse(b);
+  if (!demo) sources.forEach(allowed);
+  const old = await s.first("SELECT * FROM rules WHERE w=?");
+  if (old) {
+    await s.update("rules", old.id, fields, version.parse(b.version));
+    await s.exec("DELETE FROM sources WHERE w=?");
+  }
+  const ruleId = old?.id || (await s.add("rules", fields));
+  for (const url of new Set(sources)) await s.add("sources", { ruleId, url });
+});
+export async function promote(s: Scope, key: string, v: number, manual = true) {
+  const c = await s.get("candidates", key, true);
+  check(
+    c.status === "review" && c.version === v,
+    "Already reviewed or changed",
+    409,
+  );
+  const duplicate = await s.first(
+    "SELECT id FROM companies WHERE w=? AND (normalized=? OR domain=?)",
+    [c.normalized, c.domain],
+  );
+  check(
+    !duplicate,
+    "Possible duplicate. Resolve the matching company first.",
+    409,
+  );
+  const { id } = await saveDeal(s, {
+    name: c.name,
+    domain: c.domain,
+    stage: "Suspect",
+    amount: "0",
+    currency: "USD",
+    title: "Review company",
+    notes: c.reason,
+  });
+  for (const table of ["facts", "contacts", "evidence"])
+    await s.db.execute(
+      "UPDATE " + table + " SET companyId=? WHERE w=? AND candidateId=?",
+      [id, s.w, key],
+    );
+  await s.update("candidates", key, { status: "imported", companyId: id }, v);
+  await s.exec(
+    "UPDATE runs SET imported=imported+1,approved=approved+" +
+      (manual ? "1" : "0") +
+      " WHERE w=? AND id=?",
+    [c.runId],
+  );
+  return { id };
+}
+write("/leads/:id/promote", async (s, u, b, k) => {
+  owner(u);
+  return promote(s, k, version.parse(b.version));
+});
+write("/leads/:id/dismiss", async (s, u, b, k) => {
+  owner(u);
+  check(
+    (await s.get("candidates", k)).status === "review",
+    "Already reviewed",
+    409,
+  );
+  await s.update(
+    "candidates",
+    k,
+    { status: "dismissed" },
+    version.parse(b.version),
+  );
+});
+export async function ingest(
+  s: Scope,
+  runId: string,
+  r: Row,
+  lead: Lead,
+  url: string,
+) {
+  const { name, domain, reason, score } = lead,
+    normalized = normalize(name);
+  const duplicate =
+    (await s.first("SELECT id FROM candidates WHERE w=? AND domain=?", [
+      domain,
+    ])) ||
+    (await s.first("SELECT id FROM companies WHERE w=? AND domain=?", [
+      domain,
+    ]));
+  if (duplicate) {
+    await s.exec("UPDATE runs SET duplicates=duplicates+1 WHERE w=? AND id=?", [
+      runId,
+    ]);
+    return;
+  }
+  const ambiguous =
+    (await s.first("SELECT id FROM companies WHERE w=? AND normalized=?", [
+      normalized,
+    ])) ||
+    (await s.first("SELECT id FROM candidates WHERE w=? AND normalized=?", [
+      normalized,
+    ]));
+  const candidateId = await s.add("candidates", {
+    name,
+    domain,
+    score,
+    normalized,
+    runId,
+    reason: (ambiguous ? "Possible name match. " : "") + reason,
+  });
+  for (const [table, items] of [
+    ["facts", lead.facts],
+    ["contacts", lead.contacts],
+  ] as const) {
+    for (const { excerpt, ...fields } of items) {
+      const evidenceId = await s.add("evidence", {
+        url,
+        excerpt,
+        observed: day("UTC"),
+        candidateId,
+      });
+      await s.add(table, { ...fields, evidenceId, candidateId });
+    }
+  }
+  await s.exec("UPDATE runs SET found=found+1 WHERE w=? AND id=?", [runId]);
+  if (!ambiguous && qualify(r.autoAdd, score, r.threshold)) {
+    await promote(s, candidateId, 1, false);
+    await s.audit("lead.autoAdd", candidateId);
+  }
+  return candidateId;
+}
+export async function tick(w: string, at = new Date()) {
+  return tx(async (db) => {
+    await workspaceLock(db, w);
+    const s = scope(w, db),
+      r = await s.first(
+        "SELECT * FROM rules WHERE w=? AND enabled=1 FOR UPDATE",
+      );
+    if (!r || clock(r.zone, at) < r.startAt) return { queued: false };
+    const localDay = day(r.zone, at);
+    if (
+      await s.first(
+        "SELECT id FROM runs WHERE w=? AND ruleId=? AND localDay=?",
+        [r.id, localDay],
+      )
+    )
+      return { queued: false };
+    const runId = await s.add("runs", { localDay, ruleId: r.id });
+    await s.add("jobs", { runId });
+    return { queued: true, runId };
+  });
+}
+export async function work(w: string) {
+  const leaseId = id();
+  const job = await tx(async (db) => {
+    const s = scope(w, db);
+    const j = await s.first(
+      "SELECT * FROM jobs WHERE w=? AND (status='queued' OR (status='running' AND leaseUntil<UTC_TIMESTAMP())) ORDER BY created LIMIT 1 FOR UPDATE SKIP LOCKED",
+    );
+    if (!j) return;
+    if (j.tries >= 3) {
+      await s.update("jobs", j.id, { status: "failed" });
+      await s.update("runs", j.runId, {
+        status: "failed",
+        error: "Retry limit reached",
+      });
+      return;
+    }
+    await s.update("jobs", j.id, {
+      tries: j.tries + 1,
+      status: "running",
+      leaseId,
+      leaseUntil: new Date(Date.now() + 900000),
+    });
+    await s.update("runs", j.runId, { status: "running" });
+    return j;
+  });
+  if (!job) return;
+  try {
+    const s = scope(w),
+      run = await s.get("runs", job.runId),
+      r = await s.get("rules", run.ruleId);
+    check(r.enabled && (demo || live()), "Search paused or unavailable", 403);
+    const sources = await s.list(
+      "SELECT url FROM sources WHERE w=? AND ruleId=?",
+      [r.id],
+    );
+    const results: { url: string; lead: Lead }[] = [];
+    for (const { url } of sources) {
+      const leads = demo
+        ? [fixture("Harbor Freight Demo", 84)]
+        : await extract(w, url, r.brief);
+      for (const lead of leads) results.push({ url, lead });
+    }
+    await tx(async (db) => {
+      await workspaceLock(db, w);
+      const t = scope(w, db);
+      check(
+        (await t.get("jobs", job.id, true)).leaseId === leaseId,
+        "Lease expired",
+        409,
+      );
+      check(
+        (await t.get("rules", r.id)).version === r.version,
+        "Search changed",
+        409,
+      );
+      for (const item of results)
+        await ingest(t, run.id, r, item.lead, item.url);
+      await t.update("runs", run.id, {
+        status: "complete",
+        pages: sources.length,
+        error: null,
+      });
+      await t.update("jobs", job.id, {
+        status: "complete",
+        leaseId: null,
+        leaseUntil: null,
+      });
+    });
+  } catch {
+    await tx(async (db) => {
+      const t = scope(w, db);
+      if ((await t.get("jobs", job.id, true)).leaseId !== leaseId) return;
+      const status = job.tries >= 2 ? "failed" : "queued";
+      await t.update("jobs", job.id, { status, leaseId: null });
+      await t.update("runs", job.runId, {
+        status,
+        error: "Check source permissions, AI settings or returned evidence.",
+      });
+    });
+  }
+}

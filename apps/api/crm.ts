@@ -1,0 +1,414 @@
+import { Router } from "express";
+import { z } from "zod";
+import {
+  actions,
+  article,
+  company,
+  contact,
+  health,
+  name,
+  price,
+  task,
+  zone,
+  type Deal,
+} from "../../packages/shared/index";
+import {
+  check,
+  dealSql,
+  demo,
+  hash,
+  normalize,
+  scope,
+  secret,
+  tx,
+  type Row,
+  type Scope,
+} from "./db";
+import { editor, owner, notify, workspaceLock } from "./auth";
+export const crm = Router();
+export const version = z.number().int().positive();
+type Write = (s: Scope, u: Row, b: Row, key: string) => Promise<unknown>;
+export function write(
+  path: string,
+  fn: Write,
+  method: "post" | "patch" | "delete" = "post",
+) {
+  crm[method](path, async (req, res) => {
+    const u = req.user,
+      key = String((req.params as Row).id || "");
+    if (key) z.uuid().parse(key);
+    const result = await tx(async (db) => {
+      const s = scope(u.w, db);
+      await workspaceLock(db, u.w);
+      const member = await s.get("members", u.id);
+      check(
+        ["owner", "member", "editor"].includes(member.role),
+        "Access revoked",
+        403,
+      );
+      const result = await fn(
+        s,
+        { ...u, role: member.role },
+        req.body || {},
+        key,
+      );
+      await s.audit(
+        method + " " + path,
+        key || ((result as Row)?.id ?? null),
+        u.id,
+      );
+      return result;
+    });
+    res.json(result ?? { ok: true });
+  });
+}
+export async function saveDeal(s: Scope, b: Row, key?: string) {
+  const { amount, currency, title, due, repId, domain, ...data } =
+    company.parse(b);
+  const fields = {
+    ...data,
+    repId: repId || null,
+    domain: domain || null,
+    normalized: normalize(data.name),
+    status: data.stage === "Order" ? "won" : "active",
+  };
+  if (repId) await s.get("reps", repId);
+  if (key) {
+    const old = await s.get("companies", key);
+    check(old.status !== "declined", "Reopen before editing", 409);
+    await s.update("companies", key, fields, version.parse(b.version));
+    await s.db.execute(
+      "UPDATE opportunities SET amount=?,currency=? WHERE w=? AND companyId=?",
+      [amount, currency, s.w, key],
+    );
+    await s.db.execute(
+      "UPDATE tasks SET title=?,due=? WHERE w=? AND companyId=?",
+      [title, due || null, s.w, key],
+    );
+  } else {
+    key = await s.add("companies", fields);
+    await s.add("opportunities", { amount, currency, companyId: key });
+    await s.add("tasks", { title, due: due || null, companyId: key });
+  }
+  return { id: key };
+}
+crm.get("/dashboard", async (req, res) => {
+  const s = scope(req.user.w);
+  const deals = await s.list(
+    dealSql + " AND c.archived=0 ORDER BY c.created DESC,c.id",
+  );
+  res.json(deals.map((c) => ({ ...c, ...health(c as Deal, req.user.zone) })));
+});
+crm.get("/companies", async (req, res) => {
+  const s = scope(req.user.w);
+  const cursor = z.uuid().optional().parse(req.query.cursor);
+  const q = z.string().max(130).default("").parse(req.query.q);
+  const result = await s.list(
+    dealSql +
+      " AND c.archived=0 AND c.id>? AND c.name LIKE ? ORDER BY c.id LIMIT 26",
+    [cursor || "", "%" + q + "%"],
+  );
+  res.json({
+    items: result.slice(0, 25),
+    next: result.length > 25 ? result[24].id : null,
+  });
+});
+write("/companies", async (s, u, b) => {
+  editor(u);
+  return saveDeal(s, b);
+});
+write(
+  "/companies/:id",
+  async (s, u, b, key) => {
+    editor(u);
+    return saveDeal(s, b, key);
+  },
+  "patch",
+);
+write("/companies/:id/archive", async (s, u, b, key) => {
+  editor(u);
+  await s.update("companies", key, { archived: 1 }, version.parse(b.version));
+  await s.exec(
+    "UPDATE campaigns SET status='stopped',nextAt=NULL WHERE w=? AND contactId IN (SELECT id FROM contacts WHERE w=? AND companyId=?) AND status IN ('scheduled','draft','manual')",
+    [s.w, key],
+  );
+});
+write("/companies/:id/activity", async (s, u, b, key) => {
+  const old = await s.first(
+    dealSql + " AND c.id=? AND c.archived=0 FOR UPDATE",
+    [key],
+  );
+  check(old);
+  const v = version.parse(b.version);
+  let { title, due } = task.parse(b);
+  let state: Row;
+  if (b.kind === "Undo") {
+    const latest = await s.first(
+      "SELECT * FROM activities WHERE w=? AND companyId=? AND undone=0 ORDER BY created DESC LIMIT 1 FOR UPDATE",
+      [key],
+    );
+    check(
+      latest?.snapshot && latest.snapshot.version + 1 === old.version,
+      "Latest action cannot be undone",
+      409,
+    );
+    const snap = latest.snapshot;
+    state = {
+      stage: snap.stage,
+      status: snap.status,
+      lastAt: snap.lastAt ? new Date(snap.lastAt) : null,
+    };
+    title = snap.title;
+    due = snap.due;
+    await s.update("activities", latest.id, { undone: 1 });
+  } else {
+    const kind = z.enum(actions).parse(b.kind);
+    check(
+      old.status === "active" || kind === "Reopen",
+      "Reopen this company first",
+      409,
+    );
+    const stage =
+      (
+        {
+          Quotation: "Negotiation",
+          Agreement: "Closure",
+          Signature: "Order",
+          Reopen: "Prospect",
+        } as Row
+      )[kind] || old.stage;
+    const status =
+      kind === "Decline" ? "declined" : stage === "Order" ? "won" : "active";
+    state = { status, stage, lastAt: new Date() };
+    if (status !== "active") {
+      title = "";
+      due = null;
+    }
+    const { lastAt, version, stage: previous, status: before } = old;
+    await s.add("activities", {
+      kind,
+      companyId: key,
+      actorId: u.id,
+      note: z.string().max(4000).default("").parse(b.note),
+      snapshot: JSON.stringify({
+        lastAt,
+        version,
+        stage: previous,
+        status: before,
+        title: old.title,
+        due: old.due,
+      }),
+    });
+  }
+  await s.update("companies", key, state, v);
+  await s.db.execute(
+    "UPDATE tasks SET title=?,due=? WHERE w=? AND companyId=?",
+    [title, due || null, u.w, key],
+  );
+});
+for (const [table, schema] of Object.entries({
+  news: article,
+  resources: article,
+  reps: z.object({ name: name.max(100) }),
+  prices: price.extend({ name: name.max(120) }),
+})) {
+  crm.get("/" + table, async (req, res) =>
+    res.json(
+      await scope(req.user.w).list(
+        "SELECT * FROM " + table + " WHERE w=? ORDER BY created DESC",
+      ),
+    ),
+  );
+  write("/" + table, async (s, u, b) => {
+    editor(u);
+    return { id: await s.add(table, schema.parse(b)) };
+  });
+  write(
+    "/" + table + "/:id",
+    async (s, u, b, key) => {
+      editor(u);
+      await s.update(table, key, schema.parse(b), version.parse(b.version));
+    },
+    "patch",
+  );
+  write(
+    "/" + table + "/:id",
+    async (s, u, b, key) => {
+      editor(u);
+      check(
+        await s.exec(
+          "DELETE FROM " + table + " WHERE w=? AND id=? AND version=?",
+          [key, version.parse(b.version)],
+        ),
+        "Record changed",
+        409,
+      );
+    },
+    "delete",
+  );
+}
+for (const table of [
+  "activities",
+  "contacts",
+  "tasks",
+  "facts",
+  "evidence",
+  "runs",
+  "candidates",
+  "campaigns",
+  "steps",
+]) {
+  crm.get(
+    "/" + (table === "candidates" ? "leads" : table),
+    async (req, res) => {
+      const data = await scope(req.user.w).list(
+        "SELECT * FROM " + table + " WHERE w=? ORDER BY created DESC",
+      );
+      res.json(data.map((r) => ({ ...r, snapshot: undefined })));
+    },
+  );
+}
+write("/contacts", async (s, u, b) => {
+  editor(u);
+  const companyId = z.uuid().parse(b.companyId);
+  await s.get("companies", companyId);
+  return {
+    id: await s.add("contacts", {
+      companyId,
+      ...contact.parse(b),
+      verified: 1,
+    }),
+  };
+});
+write(
+  "/contacts/:id",
+  async (s, u, b, k) => {
+    editor(u);
+    const person = await s.get("contacts", k);
+    if (!person.companyId) owner(u);
+    check(
+      !(await s.first(
+        "SELECT id FROM campaigns WHERE w=? AND contactId=? AND status IN ('sending','uncertain')",
+        [k],
+      )),
+      "Resolve open attempts first",
+      409,
+    );
+    await s.update(
+      "contacts",
+      k,
+      { ...contact.parse(b), verified: 1 },
+      version.parse(b.version),
+    );
+    await s.exec(
+      "UPDATE campaigns SET status='stopped',nextAt=NULL,version=version+1 WHERE w=? AND contactId=? AND status IN ('draft','scheduled','manual')",
+      [k],
+    );
+  },
+  "patch",
+);
+crm.get("/team", async (req, res) => {
+  const s = scope(req.user.w);
+  const members = await s.list(
+    "SELECT m.id,m.role,u.email FROM members m JOIN users u ON u.id=m.userId WHERE m.w=? AND role!='revoked'",
+  );
+  const invites =
+    req.user.role === "owner"
+      ? await s.list(
+          "SELECT id,email,role,expires FROM invites WHERE w=? AND used=0 AND expires>UTC_TIMESTAMP()",
+        )
+      : [];
+  res.json({ members, invites });
+});
+write("/team/invite", async (s, u, b) => {
+  owner(u);
+  const role = z.enum(["editor", "member"]).parse(b.role),
+    email = z.email().toLowerCase().parse(b.email),
+    token = secret();
+  await s.add("invites", {
+    role,
+    email,
+    tokenHash: hash(token),
+    expires: new Date(Date.now() + 172800000),
+  });
+  await notify(email, "invite", token);
+  return { token: demo ? token : undefined };
+});
+write("/team/:id/revoke", async (s, u, b, k) => {
+  owner(u);
+  if (b.invite === true) await s.update("invites", k, { used: 1 });
+  else {
+    const member = await s.get("members", k);
+    check(member.role !== "owner", "Cannot revoke owner", 403);
+    await s.update("members", k, { role: "revoked" });
+    await s.exec("DELETE FROM sessions WHERE w=? AND memberId=?", [k]);
+  }
+});
+write("/settings", async (s, u, b) => {
+  owner(u);
+  const days = z.coerce.number().int().min(1).max(3650).parse(b.retentionDays);
+  await s.db.execute(
+    "UPDATE workspaces SET retentionDays=?, zone=? WHERE id=?",
+    [days, zone.parse(b.zone), u.w],
+  );
+  await s.exec(
+    "DELETE FROM audit WHERE w=? AND created<DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)",
+    [days],
+  );
+});
+crm.get("/privacy", async (req, res) => {
+  owner(req.user);
+  const s = scope(req.user.w),
+    out: Row = {};
+  for (const t of [
+    "companies",
+    "contacts",
+    "opportunities",
+    "evidence",
+    "facts",
+    "activities",
+    "tasks",
+    "candidates",
+    "campaigns",
+    "steps",
+    "audit",
+    "suppressions",
+  ])
+    out[t] = await s.list("SELECT * FROM " + t + " WHERE w=?");
+  res.json(out);
+});
+write("/contacts/:id/erase", async (s, u, _b, k) => {
+  owner(u);
+  const c = await s.get("contacts", k, true);
+  check(
+    !(await s.first(
+      "SELECT id FROM campaigns WHERE w=? AND contactId=? AND status='sending'",
+      [k],
+    )),
+    "Resolve pending sends",
+    409,
+  );
+  await s.exec(
+    "UPDATE steps SET body='[erased]',subject=NULL WHERE w=? AND campaignId IN (SELECT id FROM campaigns WHERE w=? AND contactId=?)",
+    [u.w, k],
+  );
+  await s.exec(
+    "UPDATE approvals SET recipient='[erased]' WHERE w=? AND campaignId IN (SELECT id FROM campaigns WHERE w=? AND contactId=?)",
+    [u.w, k],
+  );
+  await s.exec(
+    "UPDATE campaigns SET recipient='[erased]',status='stopped',nextAt=NULL WHERE w=? AND contactId=?",
+    [k],
+  );
+  if (c.evidenceId)
+    await s.update("evidence", c.evidenceId, { excerpt: "[erased]", url: "" });
+  await s.update("contacts", k, {
+    name: "[erased]",
+    role: "",
+    email: null,
+    phone: null,
+    linkedin: null,
+    designation: null,
+    verified: 0,
+  });
+});

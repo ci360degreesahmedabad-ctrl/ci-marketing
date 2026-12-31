@@ -1,0 +1,23 @@
+import { rows, run } from "./db";
+import { work } from "./leads";
+import { writeFile } from "node:fs/promises";
+import { setTimeout as wait } from "node:timers/promises";
+while (true) {
+  try {
+    await writeFile("/tmp/astra-worker", String(Date.now())).catch(() => {});
+    for (const { id, retentionDays } of await rows(
+      "SELECT id,retentionDays FROM workspaces",
+    )) {
+      await work(id);
+      await run(
+        "DELETE FROM audit WHERE w=? AND created<DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)",
+        [id, retentionDays],
+      );
+    }
+    await run("DELETE FROM sessions WHERE expires<UTC_TIMESTAMP()");
+    await run("DELETE FROM tokens WHERE expires<UTC_TIMESTAMP()");
+  } catch {
+    console.error("Worker cycle failed, retrying");
+  }
+  await wait(15000);
+}

@@ -1,0 +1,516 @@
+import { Router } from "express";
+import { z } from "zod";
+import { clock, name, next, sequence } from "../../packages/shared/index";
+import { claude, live } from "./ai";
+import { owner, workspaceLock } from "./auth";
+import { crm, version, write } from "./crm";
+import { check, demo, hash, scope, tx, type Row, type Scope } from "./db";
+import { tick } from "./leads";
+
+const request = z.object({
+  contactId: z.uuid(),
+  offer: name,
+  tone: name,
+  sender: name,
+  cta: name,
+});
+const pair = z.object({ email: sequence, linkedin: sequence });
+export function example(
+  full: string,
+  company: string,
+  b: z.infer<typeof request>,
+) {
+  const first = full.split(" ")[0];
+  const email = ["Introduction", "Following up", "Closing the loop"].map(
+    (subject, i) => ({
+      subject: subject + " · " + company,
+      body:
+        [
+          "Hi " +
+            first +
+            ",\n\nI wanted to introduce " +
+            b.offer +
+            " for " +
+            company +
+            ".",
+          "Hi " +
+            first +
+            ",\n\nWould it help to share a short overview of " +
+            b.offer +
+            "?",
+          "Hi " +
+            first +
+            ",\n\nI will close the loop here. Feel free to reach out if " +
+            b.offer +
+            " becomes relevant.",
+        ][i] +
+        (i === 2 ? "" : "\n\n" + b.cta) +
+        "\n\n" +
+        b.sender +
+        "\nReply stop to opt out.",
+    }),
+  );
+  const linkedin = email.map((_, i) => ({
+    subject: "",
+    body:
+      [
+        "Hi " +
+          first +
+          ", could we connect about " +
+          b.offer +
+          " at " +
+          company +
+          "?",
+        "Hi " + first + ", " + b.cta,
+        "Thanks for your time, " + first + ". I’ll leave it here.",
+      ][i] + " Reply stop to opt out.",
+  }));
+  return { email, linkedin };
+}
+export async function createPair(
+  s: Scope,
+  c: Row,
+  sender: string,
+  data: z.infer<typeof pair>,
+) {
+  const ids = [];
+  for (const channel of ["email", "linkedin"] as const) {
+    const campaignId = await s.add("campaigns", {
+      contactId: c.id,
+      channel,
+      sender,
+      recipient: c[channel] || "",
+    });
+    ids.push(campaignId);
+    for (const [position, step] of data[channel].entries())
+      await s.add("steps", { ...step, campaignId, position });
+  }
+  return ids;
+}
+crm.post("/campaigns/generate", async (req, res) => {
+  owner(req.user);
+  const b = request.parse(req.body),
+    s = scope(req.user.w);
+  const c = await s.get("contacts", b.contactId);
+  check(
+    c.companyId && c.verified,
+    "Verify this CRM contact before drafting",
+    409,
+  );
+  const co = await s.get("companies", c.companyId);
+  check(!co.archived, "Archived company", 409);
+  const data = pair.parse(
+    demo
+      ? example(c.name, co.name, b)
+      : await claude(
+          s.w,
+          "Write separate email and LinkedIn messages for this business role using offer, tone, sender and CTA. Return {email:[{subject,body}],linkedin:[{subject,body}]}. Each array contains exactly three items: introduction, useful follow up and closing note. Include Reply stop to opt out every time. No sensitive data or invented relationships.",
+          { ...b, name: c.name, role: c.role, company: co.name },
+        ),
+  );
+  const ids = await tx(async (db) => {
+    await workspaceLock(db, s.w);
+    const t = scope(s.w, db);
+    owner(await t.get("members", req.user.id));
+    check(
+      (await t.get("contacts", c.id)).version === c.version,
+      "Contact changed",
+      409,
+    );
+    const ids = await createPair(t, c, b.sender, data);
+    await t.audit("campaign.generate", c.id, req.user.id);
+    return ids;
+  });
+  res.json({ ids });
+});
+function identities(c: Row) {
+  return [c.email, c.linkedin].filter(Boolean).map((v) =>
+    hash(
+      v
+        .trim()
+        .toLowerCase()
+        .replace(/[?#].*|\/$/g, ""),
+    ),
+  );
+}
+async function clear(s: Scope, c: Row) {
+  const ids = identities(c);
+  for (const digest of ids)
+    check(
+      !(await s.first(
+        "SELECT id FROM suppressions WHERE w=? AND identityHash=?",
+        [digest],
+      )),
+      "Contact opted out",
+      409,
+    );
+  check(
+    !(await s.first(
+      "SELECT id FROM events WHERE w=? AND contactId=? AND kind IN ('replied','opted out','bounced')",
+      [c.id],
+    )),
+    "Contact stopped",
+    409,
+  );
+}
+function enabled(channel: string) {
+  return (
+    !demo &&
+    process.env.DELIVERY_ENABLED === "true" &&
+    !!process.env.DELIVERY_URL?.startsWith("https://") &&
+    !!process.env.DELIVERY_KEY &&
+    (channel === "email"
+      ? !!process.env.VERIFIED_SENDER
+      : process.env.LINKEDIN_APPROVED === "true")
+  );
+}
+crm.get("/integrations", (_req, res) => {
+  res.json({
+    demo,
+    ai: live(),
+    email: enabled("email"),
+    linkedin: enabled("linkedin"),
+  });
+});
+crm.get("/attempts", async (req, res) =>
+  res.json(
+    await scope(req.user.w).list(
+      "SELECT * FROM attempts WHERE w=? ORDER BY created DESC",
+    ),
+  ),
+);
+write("/campaigns/:id/edit", async (s, u, b, k) => {
+  owner(u);
+  const a = await s.get("campaigns", k, true);
+  check(
+    ["scheduled", "draft", "manual"].includes(a.status) && a.sent === 0,
+    "Sequence already started",
+    409,
+  );
+  const steps = sequence.parse(b.steps);
+  for (const [i, step] of steps.entries())
+    await s.db.execute(
+      "UPDATE steps SET subject=?,body=? WHERE w=? AND campaignId=? AND position=?",
+      [step.subject, step.body, s.w, k, i],
+    );
+  await s.update(
+    "campaigns",
+    k,
+    { status: "draft", nextAt: null },
+    version.parse(b.version),
+  );
+});
+write("/campaigns/:id/approve", async (s, u, b, k) => {
+  owner(u);
+  const a = await s.get("campaigns", k, true),
+    c = await s.get("contacts", a.contactId);
+  check(
+    a.status === "draft" &&
+      c.verified &&
+      a.recipient &&
+      a.recipient === c[a.channel],
+    "Verified recipient required",
+    409,
+  );
+  await clear(s, c);
+  if (enabled(a.channel) && a.channel === "email")
+    check(
+      a.sender === process.env.VERIFIED_SENDER,
+      "Use the verified sender address",
+      409,
+    );
+  await s.update(
+    "campaigns",
+    k,
+    { status: enabled(a.channel) ? "scheduled" : "manual", nextAt: new Date() },
+    version.parse(b.version),
+  );
+  await s.add("approvals", {
+    campaignId: k,
+    recipient: a.recipient,
+    memberId: u.id,
+    contentVersion: a.version + 1,
+  });
+});
+write("/campaigns/:id/stop", async (s, u, b, k) => {
+  owner(u);
+  const a = await s.get("campaigns", k, true);
+  check(
+    ["draft", "manual", "scheduled", "sending"].includes(a.status),
+    "Already stopped",
+    409,
+  );
+  await s.update(
+    "campaigns",
+    k,
+    { status: "stopped", nextAt: null },
+    version.parse(b.version),
+  );
+});
+async function validate(s: Scope, a: Row) {
+  const c = await s.get("contacts", a.contactId);
+  check(
+    c.verified &&
+      c[a.channel] === a.recipient &&
+      !(await s.get("companies", c.companyId)).archived,
+    "Invalid recipient",
+    409,
+  );
+  await clear(s, c);
+  const approval = await s.first(
+    "SELECT * FROM approvals WHERE w=? AND campaignId=? AND contentVersion=? AND recipient=?",
+    [a.id, a.version, a.recipient],
+  );
+  check(approval, "Approval expired", 409);
+  return approval;
+}
+async function confirmed(s: Scope, a: Row, receipt: string, at: Date) {
+  const sent = a.sent + 1;
+  await s.db.execute(
+    "UPDATE attempts SET state='sent',receipt=? WHERE w=? AND campaignId=? AND stepNo=?",
+    [receipt, s.w, a.id, a.sent],
+  );
+  await s.db.execute(
+    "UPDATE campaigns SET sent=?,nextAt=?,status=? WHERE w=? AND id=? AND status IN ('manual','sending','uncertain')",
+    [
+      sent,
+      next(sent, at),
+      sent >= 3 ? "sent" : a.status === "manual" ? "manual" : "scheduled",
+      s.w,
+      a.id,
+    ],
+  );
+}
+write("/campaigns/:id/confirm", async (s, u, b, k) => {
+  owner(u);
+  check(!demo, "Delivery confirmation is disabled for demo data", 403);
+  const a = await s.get("campaigns", k, true);
+  check(
+    a.status === "manual" &&
+      a.sent === b.sent &&
+      a.nextAt <= new Date() &&
+      b.confirmed === true,
+    "Not due or already recorded",
+    409,
+  );
+  const approval = await validate(s, a);
+  await s.add("attempts", {
+    campaignId: k,
+    stepNo: a.sent,
+    state: "manual",
+    approvalId: approval.id,
+  });
+  await confirmed(s, a, "manual confirmation", new Date());
+});
+export const event = z.object({
+  eventKey: name,
+  contactId: z.uuid(),
+  kind: z.enum(["replied", "opted out", "bounced", "delivered", "failed"]),
+  attemptId: z.uuid().optional(),
+  receipt: name.optional(),
+});
+export async function receive(w: string, b: z.infer<typeof event>) {
+  return tx(async (db) => {
+    await workspaceLock(db, w);
+    const s = scope(w, db);
+    if (
+      await s.first("SELECT id FROM events WHERE w=? AND eventKey=?", [
+        b.eventKey,
+      ])
+    )
+      return { duplicate: true };
+    const c = await s.get("contacts", b.contactId);
+    await s.add("events", {
+      contactId: c.id,
+      kind: b.kind,
+      eventKey: b.eventKey,
+    });
+    if (b.kind === "delivered" || b.kind === "failed") {
+      const attempt = await s.get("attempts", z.uuid().parse(b.attemptId));
+      const a = await s.get("campaigns", attempt.campaignId, true);
+      check(c.id === a.contactId, "Contact mismatch", 409);
+      if (
+        attempt.stepNo !== a.sent ||
+        !["uncertain", "sending"].includes(a.status)
+      )
+        return { ignored: true };
+      if (b.kind === "delivered")
+        await confirmed(s, a, name.parse(b.receipt), new Date());
+      else {
+        await s.update("attempts", attempt.id, { state: "failed" });
+        await s.update("campaigns", a.id, { status: "failed", nextAt: null });
+      }
+    } else {
+      if (b.kind !== "replied")
+        for (const identityHash of identities(c))
+          await s.exec(
+            "INSERT IGNORE INTO suppressions(w,id,identityHash) VALUES(?,UUID(),?)",
+            [identityHash],
+          );
+      await db.execute(
+        "UPDATE campaigns SET status=?,nextAt=NULL WHERE w=? AND contactId=?",
+        [b.kind === "bounced" ? "failed" : b.kind, w, c.id],
+      );
+    }
+    await s.audit("event." + b.kind, c.id);
+    return { accepted: true };
+  });
+}
+write("/contacts/:id/event", async (s, u, b, k) => {
+  owner(u);
+  const c = await s.get("contacts", k);
+  const kind = z.enum(["replied", "opted out"]).parse(b.kind);
+  await s.add("events", { contactId: k, eventKey: crypto.randomUUID(), kind });
+  if (kind === "opted out")
+    for (const digest of identities(c))
+      await s.exec(
+        "INSERT IGNORE INTO suppressions(w,id,identityHash) VALUES(?,UUID(),?)",
+        [digest],
+      );
+  await s.db.execute(
+    "UPDATE campaigns SET status=?,nextAt=NULL WHERE w=? AND contactId=?",
+    [kind, u.w, k],
+  );
+});
+type Delivery = (
+  payload: Row,
+) => Promise<{ state: "sent" | "failed" | "uncertain"; receipt?: string }>;
+const deliver: Delivery = async (payload) => {
+  const res = await fetch(process.env.DELIVERY_URL!, {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + process.env.DELIVERY_KEY,
+      "Idempotency-Key": payload.attemptId,
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) return { state: "uncertain" };
+  return z
+    .object({
+      state: z.enum(["sent", "failed", "uncertain"]),
+      receipt: name.optional(),
+    })
+    .parse(await res.json());
+};
+export async function dispatch(
+  w: string,
+  at = new Date(),
+  adapter: Delivery = deliver,
+) {
+  const testing = process.env.NODE_ENV === "test" && adapter !== deliver;
+  const payload = await tx(async (db) => {
+    const space = await workspaceLock(db, w),
+      s = scope(w, db);
+    await s.exec(
+      "UPDATE campaigns SET status='uncertain' WHERE w=? AND status='sending' AND id IN (SELECT campaignId FROM attempts WHERE w=? AND state='sending' AND created<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE))",
+      [w],
+    );
+    if (!testing && (demo || space.demo)) return;
+    const time = clock(space.zone, at);
+    if (time < "09:00" || time >= "18:00") return;
+    const a = await s.first(
+      "SELECT * FROM campaigns WHERE w=? AND status='scheduled' AND nextAt<=? ORDER BY nextAt LIMIT 1 FOR UPDATE",
+      [at],
+    );
+    if (
+      !a ||
+      (!testing &&
+        (!enabled(a.channel) ||
+          (a.channel === "email" && a.sender !== process.env.VERIFIED_SENDER)))
+    )
+      return;
+    if (
+      (
+        await s.first(
+          "SELECT COUNT(*) n FROM attempts WHERE w=? AND created>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)",
+        )
+      ).n >= 20
+    )
+      return;
+    const approval = await validate(s, a);
+    const step = await s.first(
+      "SELECT subject,body FROM steps WHERE w=? AND campaignId=? AND position=?",
+      [a.id, a.sent],
+    );
+    const attemptId = await s.add("attempts", {
+      campaignId: a.id,
+      stepNo: a.sent,
+      state: "sending",
+      approvalId: approval.id,
+    });
+    await s.exec("UPDATE campaigns SET status='sending' WHERE w=? AND id=?", [
+      a.id,
+    ]);
+    return {
+      attemptId,
+      campaignId: a.id,
+      contactId: a.contactId,
+      channel: a.channel,
+      recipient: a.recipient,
+      sender: a.sender,
+      ...step,
+    };
+  });
+  if (!payload) return { claimed: false };
+  return tx(async (db) => {
+    await workspaceLock(db, w);
+    const s = scope(w, db),
+      a = await s.get("campaigns", payload.campaignId, true);
+    if (a.status !== "sending") {
+      await s.update("attempts", payload.attemptId, { state: "cancelled" });
+      return { claimed: false };
+    }
+    await validate(s, a);
+    const result = await adapter(payload).catch(() => ({
+      state: "uncertain" as const,
+      receipt: undefined,
+    }));
+    if (result.state === "sent" && result.receipt)
+      await confirmed(s, a, result.receipt, testing ? at : new Date());
+    else {
+      const status = result.state === "failed" ? "failed" : "uncertain";
+      await s.update("attempts", payload.attemptId, { state: status });
+      await s.exec(
+        "UPDATE campaigns SET status='" +
+          status +
+          "',nextAt=NULL WHERE w=? AND id=?",
+        [a.id],
+      );
+    }
+    return { claimed: true };
+  });
+}
+export const machine = Router();
+for (const [path, scopeName] of [
+  ["/automation/tick", "search"],
+  ["/outreach/tick", "delivery"],
+  ["/outreach/event", "events"],
+]) {
+  machine.post(path, async (req, res) => {
+    const token = req.get("Authorization")?.match(/^Bearer (.{32,256})$/)?.[1];
+    const credentials = z
+      .array(
+        z.object({
+          workspace: z.uuid(),
+          scope: z.string(),
+          digest: z.string().length(64),
+        }),
+      )
+      .parse(JSON.parse(process.env.MACHINE_KEYS || "[]"));
+    const auth = credentials.find(
+      (k) => token && k.scope === scopeName && k.digest === hash(token),
+    );
+    check(auth, "Invalid machine credentials", 401);
+    const w = auth.workspace;
+    res.json(
+      scopeName === "search"
+        ? await tick(w)
+        : scopeName === "delivery"
+          ? await dispatch(w)
+          : await receive(w, event.parse(req.body)),
+    );
+  });
+}
