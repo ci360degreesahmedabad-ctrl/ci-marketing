@@ -28,6 +28,20 @@ npm start
 
 Run `npm run worker` in a second terminal. Rebuild after changing the frontend. `npm run dev` watches the API. Prisma deploys the versioned SQL in database/migrations. The API uses parameterized mysql2 queries. For a fresh real workspace use a separate empty database, DEMO=false, NODE_ENV=production, HTTPS, and a configured account relay. Never seed production. Set the desired workspace time zone at signup. The demo is intentionally a separate environment.
 
+## Managed Node hosting
+
+For hosts that run one JavaScript file, such as Hostinger web apps, import the repository and use `npm run build` as the build command, `server.mjs` as the entry file and Node 24. Create an empty MySQL or MariaDB database and set these variables for a demo.
+
+```sh
+DATABASE_URL=mysql://USER:PASSWORD@127.0.0.1:3306/DATABASE
+DEMO=true
+NODE_ENV=development
+SETUP_ON_START=true
+TRUST_PROXY=1
+```
+
+URL-encode special characters in the password. SETUP_ON_START applies migrations at each start and, in demo mode, adds the sample data once. The host must supply PORT. Anyone with the address of a public demo can sign in as the sample owner, so never enter real records. These hosts do not keep the worker running, so research jobs stay queued.
+
 ## Verification and delivery
 
 Use a separate disposable database whose name ends in `_test`. Set DATABASE_URL and TEST_DATABASE_URL to its connection string **in the test terminal only**. Run `npm run migrate`, `npm run lint`, `npm run typecheck`, `npm run build`, `npx playwright install chromium --only-shell`, `npm run e2e`, then `npm test`. E2E seeds fictional data and writes [screen captures](docs/README.md). Without TEST_DATABASE_URL, the Node test runner skips the database suite. Discard test databases between independent CI runs.
