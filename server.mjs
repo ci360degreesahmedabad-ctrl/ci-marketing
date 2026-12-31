@@ -3,6 +3,15 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { register } from "tsx/esm/api";
 process.chdir(import.meta.dirname);
+// A site with a super admin holds real data, so leftover demo settings must
+// never open it to visitors.
+if (process.env.SUPER_ADMIN_EMAIL?.trim()) {
+  if (process.env.DEMO === "true")
+    console.log("Super admin set, so demo mode stays off.");
+  process.env.DEMO = "false";
+  process.env.NODE_ENV = "production";
+  process.env.WORKER_IN_APP ||= "true";
+}
 if (process.env.SETUP_ON_START === "true") {
   const prisma = createRequire(import.meta.url).resolve(
     "prisma/build/index.js",

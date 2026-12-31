@@ -5,23 +5,22 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import "dotenv/config";
 const base = "http://127.0.0.1:4184";
-async function start(extra: Record<string, string>) {
-  const child = spawn(
-    process.execPath,
-    ["--import", "tsx", "apps/api/server.ts"],
-    {
-      env: {
-        ...process.env,
-        DATABASE_URL: process.env.TEST_DATABASE_URL,
-        NODE_ENV: "production",
-        DEMO: "false",
-        PORT: "4184",
-        ACCOUNT_RELAY: "",
-        ACCOUNT_KEY: "",
-        ...extra,
-      },
+async function start(
+  extra: Record<string, string>,
+  entry = ["--import", "tsx", "apps/api/server.ts"],
+) {
+  const child = spawn(process.execPath, entry, {
+    env: {
+      ...process.env,
+      DATABASE_URL: process.env.TEST_DATABASE_URL,
+      NODE_ENV: "production",
+      DEMO: "false",
+      PORT: "4184",
+      ACCOUNT_RELAY: "",
+      ACCOUNT_KEY: "",
+      ...extra,
     },
-  );
+  });
   let log = "";
   for (const s of [child.stdout, child.stderr])
     s.on("data", (d) => (log += String(d)));
@@ -158,5 +157,21 @@ test(
     assert.match(server.log(), /SUPER_ADMIN_PASSWORD must have 12/);
     const kept = (await admin("workspaces")).body;
     assert.equal(kept.memberships.length, 1);
+    // Leftover demo settings never open a site that has a super admin.
+    await server.stop();
+    server = await start(
+      {
+        SUPER_ADMIN_EMAIL: email,
+        SUPER_ADMIN_PASSWORD: "replaced-password",
+        DEMO: "true",
+        NODE_ENV: "development",
+        WORKER_IN_APP: "false",
+      },
+      ["server.mjs"],
+    );
+    const visitor = client();
+    assert.equal((await visitor("auth/config")).body.demo, false);
+    assert.equal((await visitor("auth/demo", {})).status, 404);
+    assert.equal(await signIn(email, "replaced-password"), 200);
   },
 );

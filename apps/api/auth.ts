@@ -332,8 +332,9 @@ auth.post("/confirm", async (req, res) => {
 });
 export async function identify(req: Request, res: Response, next: () => void) {
   const u = await one(
-    'SELECT m.id,m.userId,m.w,m.role,u.email,s.csrf,w.zone,w.name,w.demo,w.retentionDays FROM sessions s JOIN members m ON m.w=s.w AND s.memberId=m.id JOIN workspaces w ON w.id=m.w JOIN users u ON m.userId=u.id WHERE s.tokenHash=? AND s.expires>UTC_TIMESTAMP() AND m.role IN ("owner","editor","member")',
-    [current(req)],
+    'SELECT m.id,m.userId,m.w,m.role,u.email,s.csrf,w.zone,w.name,w.demo,w.retentionDays FROM sessions s JOIN members m ON m.w=s.w AND s.memberId=m.id JOIN workspaces w ON w.id=m.w JOIN users u ON m.userId=u.id WHERE s.tokenHash=? AND s.expires>UTC_TIMESTAMP() AND m.role IN ("owner","editor","member") AND (w.demo=0 OR ?)',
+    // Sessions opened in a demo end when the site stops being one.
+    [current(req), demo],
   );
   check(u, "Sign in required", 401);
   if (req.method !== "GET")

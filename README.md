@@ -58,6 +58,8 @@ WORKER_IN_APP runs the worker inside the web process, because these hosts have n
 
 ## Super admin
 
+With `server.mjs`, setting SUPER_ADMIN_EMAIL always turns demo mode off and production mode on, whatever DEMO and NODE_ENV say. Remove it to run a demo.
+
 Set SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD (12 to 128 characters) and restart the API. It creates that login as the owner of a new workspace, in UTC until changed under Settings. The variables win at every start, so changing the password there and restarting replaces a lost password and signs out open sessions. Changing the email creates another super admin and leaves the earlier account as an ordinary owner. Problems are logged as `Super admin not set up`.
 
 No email service is needed. Without ACCOUNT_RELAY, public signup is closed and Invite teammate shows a code to send privately. A new teammate enters it under **Join with invitation** and chooses a password. Under Team, the super admin can also create a 30-minute reset code for a teammate, who enters it under **Confirm code**.
