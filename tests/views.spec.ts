@@ -6,6 +6,7 @@ for (const width of [1440, 768, 390])
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1100 });
     async function shot(name: string) {
       await page.evaluate(() => document.fonts.ready);
+      await expect(page.locator(".waiting")).toHaveCount(0);
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
         .toBeLessThanOrEqual(width);
@@ -85,5 +86,24 @@ for (const width of [1440, 768, 390])
     await button("Write with Claude").first().click();
     await shot("drafting");
     await close();
+    const name = "Archive trial " + width;
+    const closed = () => expect(page.getByRole("dialog")).toHaveCount(0);
+    await visit("companies", "Companies");
+    await button("Add company").click();
+    await page.getByLabel("Company name").fill(name);
+    await button("Save").click();
+    await closed();
+    await page.getByLabel("Search companies").fill(name);
+    await page.locator("button.deal").first().click();
+    await button("Edit").click();
+    page.once("dialog", (d) => d.accept());
+    await button("Archive").click();
+    await closed();
+    await expect(page.getByText("No matching companies.")).toBeVisible();
+    await page.getByLabel("Filter deals").selectOption("archived");
+    await button("Restore").click();
+    await expect(page.getByText("No archived companies.")).toBeVisible();
+    await page.getByLabel("Filter deals").selectOption("");
+    await expect(page.locator("button.deal")).toHaveCount(1);
     expect(errors).toEqual([]);
   });

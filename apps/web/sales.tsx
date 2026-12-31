@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   Wallet,
   ListChecks,
@@ -13,7 +14,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { stages } from "../../packages/shared/index";
-import { cash, initials, totals, type Page, type Row } from "./core";
+import { api, cash, initials, totals, type Page, type Row } from "./core";
 export const colors = [
   "#68798e",
   "#466ed0",
@@ -43,7 +44,67 @@ export function Metrics({ items }: { items: [string, number | string][] }) {
     </div>
   );
 }
+function Archived({
+  q,
+  can,
+  save,
+}: { q: string; can: boolean } & Pick<Page, "save">) {
+  const query = useInfiniteQuery({
+    queryKey: ["archived", q],
+    initialPageParam: "",
+    queryFn: ({ pageParam }) =>
+      api(
+        "companies?" +
+          new URLSearchParams({
+            archived: "1",
+            q,
+            ...(pageParam ? { cursor: pageParam } : {}),
+          }),
+      ),
+    getNextPageParam: (last: Row) => last.next as string | null,
+  });
+  if (query.error)
+    return (
+      <p className="error" role="alert">
+        {query.error.message}
+      </p>
+    );
+  if (!query.data) return <p role="status">Loading…</p>;
+  const found: Row[] = query.data.pages.flatMap((p) => p.items);
+  return (
+    <>
+      {found.map((c) => (
+        <div className="line rule" key={c.id}>
+          <div>
+            <b>{c.name}</b>
+            <p>{c.domain}</p>
+          </div>
+          {can && (
+            <button
+              onClick={() =>
+                save("companies/" + c.id + "/restore", { version: c.version })
+              }
+            >
+              Restore
+            </button>
+          )}
+        </div>
+      ))}
+      {!found.length && <p>No archived companies.</p>}
+      {query.hasNextPage && (
+        <button
+          disabled={query.isFetchingNextPage}
+          onClick={() => query.fetchNextPage()}
+        >
+          Load more
+        </button>
+      )}
+    </>
+  );
+}
 export function Sales({
+  data,
+  save,
   dashboard,
   list,
   open,
@@ -57,6 +118,7 @@ export function Sales({
     won = list.filter((c) => c.won),
     due = list.filter((c) => c.queue),
     cold = active.filter((c) => c.cold);
+  const archived = !dashboard && filter === "archived";
   const counts = stages.map(
     (stage) =>
       list.filter((c) => c.status !== "declined" && c.stage === stage).length,
@@ -176,7 +238,7 @@ export function Sales({
         <div className="line">
           <h2>
             {dashboard ? "To do now" : "Companies"}{" "}
-            <small>{result.length}</small>
+            {!archived && <small>{result.length}</small>}
           </h2>
           {dashboard ? (
             <button onClick={() => go("companies")}>
@@ -212,55 +274,71 @@ export function Sales({
                   <option key={s}>{s}</option>
                 ))}
                 <option value="declined">Declined</option>
+                <option value="archived">Archived</option>
               </select>
             </div>
           )}
         </div>
-        <div className="deal labels">
-          {["Company", "Stage", "Owner", "Value", "Next step", "Due date"].map(
-            (x) => (
-              <small key={x}>{x}</small>
-            ),
-          )}
-        </div>
-        {result.slice(page * 15, page * 15 + 15).map((c) => (
-          <button
-            key={c.id}
-            className="deal"
-            onClick={() => open("Activity", c)}
-          >
-            <span className="company">
-              <i>{initials(c.name)}</i>
-              {c.name}
-            </span>
-            <span>
-              <Badge stage={c.status === "declined" ? "Declined" : c.stage} />
-            </span>
-            <span>{c.owner || "Unassigned"}</span>
-            <span>{cash(c.amount, c.currency)}</span>
-            <span>{c.title || "—"}</span>
-            <span>
-              {c.cold ? <em className="cold">Going cold</em> : c.due || "—"}
-            </span>
-            <ChevronRight />
-          </button>
-        ))}
-        {!result.length && (
-          <p>{dashboard ? "No follow-ups due." : "No matching companies."}</p>
-        )}
-        {result.length > 15 && (
-          <div className="row">
-            <button disabled={!page} onClick={() => turn(page - 1)}>
-              Previous
-            </button>
-            Page {page + 1}
-            <button
-              disabled={(page + 1) * 15 >= result.length}
-              onClick={() => turn(page + 1)}
-            >
-              Next
-            </button>
-          </div>
+        {archived ? (
+          <Archived q={q} can={data.user.role !== "member"} save={save} />
+        ) : (
+          <>
+            <div className="deal labels">
+              {[
+                "Company",
+                "Stage",
+                "Owner",
+                "Value",
+                "Next step",
+                "Due date",
+              ].map((x) => (
+                <small key={x}>{x}</small>
+              ))}
+            </div>
+            {result.slice(page * 15, page * 15 + 15).map((c) => (
+              <button
+                key={c.id}
+                className="deal"
+                onClick={() => open("Activity", c)}
+              >
+                <span className="company">
+                  <i>{initials(c.name)}</i>
+                  {c.name}
+                </span>
+                <span>
+                  <Badge
+                    stage={c.status === "declined" ? "Declined" : c.stage}
+                  />
+                </span>
+                <span>{c.owner || "Unassigned"}</span>
+                <span>{cash(c.amount, c.currency)}</span>
+                <span>{c.title || "—"}</span>
+                <span>
+                  {c.cold ? <em className="cold">Going cold</em> : c.due || "—"}
+                </span>
+                <ChevronRight />
+              </button>
+            ))}
+            {!result.length && (
+              <p>
+                {dashboard ? "No follow-ups due." : "No matching companies."}
+              </p>
+            )}
+            {result.length > 15 && (
+              <div className="row">
+                <button disabled={!page} onClick={() => turn(page - 1)}>
+                  Previous
+                </button>
+                Page {page + 1}
+                <button
+                  disabled={(page + 1) * 15 >= result.length}
+                  onClick={() => turn(page + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
     </>

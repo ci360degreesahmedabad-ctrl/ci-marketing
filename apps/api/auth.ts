@@ -121,13 +121,17 @@ export async function register(
 auth.get("/config", (_req, res) => {
   res.json({ demo, brand: process.env.PRODUCT_NAME || "Astra" });
 });
+const attempts = {
+  limit: 35,
+  windowMs: 900000,
+  message: { error: "Please try again later." },
+};
+// Successful sign-ins do not count, so one office can share an address.
 auth.use(
-  rateLimit({
-    limit: 35,
-    windowMs: 900000,
-    message: { error: "Please try again later." },
-  }),
+  ["/login", "/demo"],
+  rateLimit({ ...attempts, skipSuccessfulRequests: true }),
 );
+auth.use(["/signup", "/request", "/confirm"], rateLimit(attempts));
 auth.post("/signup", async (req, res) => {
   const x = z
     .object({ email: address, password, workspace: name, zone })
@@ -175,7 +179,14 @@ auth.post("/login", async (req, res) => {
       check(inv, "Invalid or expired invite", 400);
       const s = scope(inv.w, db);
       await s.update("invites", inv.id, { used: 1 });
-      const member = await s.add("members", { userId: u.id, role: inv.role });
+      const past = await s.first(
+        "SELECT * FROM members WHERE w=? AND userId=? FOR UPDATE",
+        [u.id],
+      );
+      check(!past || past.role === "revoked", "Already a member", 409);
+      if (past) await s.update("members", past.id, { role: inv.role });
+      const member =
+        past?.id || (await s.add("members", { userId: u.id, role: inv.role }));
       await s.audit("invite.accept", inv.id, member);
       return s.get("members", member);
     });

@@ -73,6 +73,20 @@ export async function saveDeal(s: Scope, b: Row, key?: string) {
     status: data.stage === "Order" ? "won" : "active",
   };
   if (repId) await s.get("reps", repId);
+  if (domain) {
+    const match = await s.first(
+      "SELECT name,archived FROM companies WHERE w=? AND domain=? AND id<>?",
+      [domain, key || ""],
+    );
+    check(
+      !match,
+      match?.archived
+        ? match.name +
+            " is archived with this website. Restore it from Companies, filter Archived."
+        : match?.name + " already uses this website.",
+      409,
+    );
+  }
   if (key) {
     const old = await s.get("companies", key);
     check(old.status !== "declined", "Reopen before editing", 409);
@@ -103,10 +117,11 @@ crm.get("/companies", async (req, res) => {
   const s = scope(req.user.w);
   const cursor = z.uuid().optional().parse(req.query.cursor);
   const q = z.string().max(130).default("").parse(req.query.q);
+  const archived = z.enum(["0", "1"]).default("0").parse(req.query.archived);
   const result = await s.list(
     dealSql +
-      " AND c.archived=0 AND c.id>? AND c.name LIKE ? ORDER BY c.id LIMIT 26",
-    [cursor || "", "%" + q + "%"],
+      " AND c.archived=? AND c.id>? AND c.name LIKE ? ORDER BY c.id LIMIT 26",
+    [Number(archived), cursor || "", "%" + q + "%"],
   );
   res.json({
     items: result.slice(0, 25),
@@ -132,6 +147,11 @@ write("/companies/:id/archive", async (s, u, b, key) => {
     "UPDATE campaigns SET status='stopped',nextAt=NULL WHERE w=? AND contactId IN (SELECT id FROM contacts WHERE w=? AND companyId=?) AND status IN ('scheduled','draft','manual')",
     [s.w, key],
   );
+});
+write("/companies/:id/restore", async (s, u, b, key) => {
+  editor(u);
+  check((await s.get("companies", key, true)).archived, "Not archived", 409);
+  await s.update("companies", key, { archived: 0 }, version.parse(b.version));
 });
 write("/companies/:id/activity", async (s, u, b, key) => {
   const old = await s.first(
@@ -247,27 +267,41 @@ for (const [table, schema] of Object.entries({
     "delete",
   );
 }
-for (const table of [
-  "activities",
-  "contacts",
-  "tasks",
-  "facts",
-  "evidence",
-  "runs",
-  "candidates",
-  "campaigns",
-  "steps",
-]) {
+// Tables that grow with use accept filters, so screens load one record's rows.
+for (const [table, filters] of Object.entries({
+  activities: ["companyId"],
+  contacts: ["id", "companyId", "candidateId"],
+  tasks: ["companyId"],
+  facts: ["companyId", "candidateId"],
+  evidence: ["companyId", "candidateId"],
+  runs: [],
+  candidates: [],
+  steps: ["campaignId"],
+  attempts: ["campaignId"],
+})) {
   crm.get(
     "/" + (table === "candidates" ? "leads" : table),
     async (req, res) => {
+      const used = filters.filter((f) => req.query[f] !== undefined);
       const data = await scope(req.user.w).list(
-        "SELECT * FROM " + table + " WHERE w=? ORDER BY created DESC",
+        "SELECT * FROM " +
+          table +
+          " WHERE w=?" +
+          used.map((f) => " AND " + f + "=?").join("") +
+          " ORDER BY created DESC",
+        used.map((f) => z.uuid().parse(req.query[f])),
       );
       res.json(data.map((r) => ({ ...r, snapshot: undefined })));
     },
   );
 }
+crm.get("/campaigns", async (req, res) =>
+  res.json(
+    await scope(req.user.w).list(
+      "SELECT c.*,p.name person,p.role personRole,p.companyId FROM campaigns c JOIN contacts p ON p.w=c.w AND p.id=c.contactId WHERE c.w=? ORDER BY c.created DESC",
+    ),
+  ),
+);
 write("/contacts", async (s, u, b) => {
   editor(u);
   const companyId = z.uuid().parse(b.companyId);

@@ -32,7 +32,7 @@ Run `npm run worker` in a second terminal. Rebuild after changing the frontend. 
 
 Use a separate disposable database whose name ends in `_test`. Set DATABASE_URL and TEST_DATABASE_URL to its connection string **in the test terminal only**. Run `npm run migrate`, `npm run lint`, `npm run typecheck`, `npm run build`, `npx playwright install chromium --only-shell`, `npm run e2e`, then `npm test`. E2E seeds fictional data and writes [screen captures](docs/README.md). Without TEST_DATABASE_URL, the Node test runner skips the database suite. Discard test databases between independent CI runs.
 
-GitHub Actions checks pushes and pull requests against disposable MySQL 8.4. Manual runs on main require a version such as v1.0.0. A successful manual run creates only a draft release with a checksum and a source/build archive. Review the draft separately. Hosting is unconfigured. No job deploys or activates integrations.
+GitHub Actions checks pushes and pull requests against disposable MySQL 8.4. Manual runs on main require a version such as v1.0.0. A successful manual run creates only a draft release with a checksum and a source/build archive. Review the draft separately. Hosting is unconfigured. Rate limits count each visitor address, so set TRUST_PROXY to the exact number of trusted proxies in front of the API. Compose defaults to 1 for its nginx. Use 2 when a TLS proxy sits in front of that. No job deploys or activates integrations.
 
 ## Architecture
 
@@ -49,7 +49,7 @@ flowchart LR
   Relay --> Events[n8n event webhook] --> API
 ```
 
-Members log sales activities. Editors also administer companies, reps, prices and shared content. Only owners manage invitations, lead rules, approvals, export and erasure. Sessions are HttpOnly with strict SameSite. Each mutation requires X-Astra and the session CSRF header. Workspace foreign keys isolate linked records. Database timestamps use UTC. The workspace zone controls calendar due dates and scheduling. Archived companies are hidden. Retention purges audit history. Contact erasure anonymizes structured contact and message fields and keeps suppression hashes. Independently review free-form notes, source references, logs outside Astra and backups for personal data.
+Members log sales activities. Editors also administer companies, reps, prices and shared content. Only owners manage invitations, lead rules, approvals, export and erasure. Sessions are HttpOnly with strict SameSite. Each mutation requires X-Astra and the session CSRF header. Workspace foreign keys isolate linked records. Database timestamps use UTC. The workspace zone controls calendar due dates and scheduling. Archived companies are hidden until an editor restores them from Companies with the Archived filter. Restoring does not restart stopped outreach. Revoked members lose access immediately and can be invited again. Retention purges audit history. Contact erasure anonymizes structured contact and message fields and keeps suppression hashes. Independently review free-form notes, source references, logs outside Astra and backups for personal data.
 
 See [API examples](docs/openapi.json) and [provider setup](docs/integrations.md). The example data, sample model responses and test delivery receipts provide no proof of provider access.
 

@@ -7,6 +7,7 @@ import {
   demo,
   id,
   normalize,
+  Problem,
   scope,
   tx,
   type Row,
@@ -41,12 +42,15 @@ export async function promote(s: Scope, key: string, v: number, manual = true) {
     409,
   );
   const duplicate = await s.first(
-    "SELECT id FROM companies WHERE w=? AND (normalized=? OR domain=?)",
+    "SELECT name,archived FROM companies WHERE w=? AND (normalized=? OR domain=?)",
     [c.normalized, c.domain],
   );
   check(
     !duplicate,
-    "Possible duplicate. Resolve the matching company first.",
+    duplicate?.archived
+      ? duplicate.name +
+          " is archived. Restore it from Companies, filter Archived, instead."
+      : "Possible duplicate. Resolve the matching company first.",
     409,
   );
   const { id } = await saveDeal(s, {
@@ -169,8 +173,11 @@ export async function tick(w: string, at = new Date()) {
     return { queued: true, runId };
   });
 }
-export async function work(w: string) {
+type Read = (w: string, url: string, brief: string) => Promise<Lead[]>;
+const sample: Read = async () => [fixture("Harbor Freight Demo", 84)];
+export async function work(w: string, read: Read = demo ? sample : extract) {
   const leaseId = id();
+  let exhausted = false;
   const job = await tx(async (db) => {
     const s = scope(w, db);
     const j = await s.first(
@@ -178,7 +185,7 @@ export async function work(w: string) {
     );
     if (!j) return;
     if (j.tries >= 3) {
-      await s.update("jobs", j.id, { status: "failed" });
+      await s.update("jobs", j.id, { status: "failed", results: null });
       await s.update("runs", j.runId, {
         status: "failed",
         error: "Retry limit reached",
@@ -204,13 +211,44 @@ export async function work(w: string) {
       "SELECT url FROM sources WHERE w=? AND ruleId=?",
       [r.id],
     );
-    const results: { url: string; lead: Lead }[] = [];
+    // Reuse sources finished by an earlier try unless the search changed since.
+    const done: Record<string, Lead[]> =
+      job.results?.rule === r.version ? job.results.sources : {};
+    let failed = 0,
+      reason = "",
+      last = job.tries >= 2;
     for (const { url } of sources) {
-      const leads = demo
-        ? [fixture("Harbor Freight Demo", 84)]
-        : await extract(w, url, r.brief);
-      for (const lead of leads) results.push({ url, lead });
+      if (done[url]) continue;
+      try {
+        done[url] = await read(w, url, r.brief);
+      } catch (e) {
+        failed++;
+        if (e instanceof Problem) reason = e.message;
+        // The daily limit will not lift in time for another try.
+        if (e instanceof Problem && e.status === 429) last = true;
+        continue;
+      }
+      await tx(async (db) => {
+        const t = scope(w, db);
+        check(
+          (await t.get("jobs", job.id, true)).leaseId === leaseId,
+          "Lease expired",
+          409,
+        );
+        await t.update("jobs", job.id, {
+          leaseUntil: new Date(Date.now() + 900000),
+          results: JSON.stringify({ rule: r.version, sources: done }),
+        });
+      });
     }
+    const note =
+      failed +
+      " of " +
+      sources.length +
+      " sources failed. " +
+      (reason || "Check source permissions and availability.");
+    if (failed === sources.length) exhausted = last;
+    check(!failed || (last && failed < sources.length), note, 502);
     await tx(async (db) => {
       await workspaceLock(db, w);
       const t = scope(w, db);
@@ -224,28 +262,37 @@ export async function work(w: string) {
         "Search changed",
         409,
       );
-      for (const item of results)
-        await ingest(t, run.id, r, item.lead, item.url);
+      for (const [url, leads] of Object.entries(done))
+        for (const lead of leads) await ingest(t, run.id, r, lead, url);
       await t.update("runs", run.id, {
         status: "complete",
-        pages: sources.length,
-        error: null,
+        pages: sources.length - failed,
+        error: failed ? note : null,
       });
       await t.update("jobs", job.id, {
         status: "complete",
         leaseId: null,
         leaseUntil: null,
+        results: null,
       });
     });
-  } catch {
+  } catch (e) {
     await tx(async (db) => {
       const t = scope(w, db);
       if ((await t.get("jobs", job.id, true)).leaseId !== leaseId) return;
-      const status = job.tries >= 2 ? "failed" : "queued";
-      await t.update("jobs", job.id, { status, leaseId: null });
+      const status = job.tries >= 2 || exhausted ? "failed" : "queued";
+      await t.update("jobs", job.id, {
+        status,
+        leaseId: null,
+        // Results can hold contact details, so keep them only for a retry.
+        ...(status === "failed" ? { results: null } : {}),
+      });
       await t.update("runs", job.runId, {
         status,
-        error: "Check source permissions, AI settings or returned evidence.",
+        error:
+          e instanceof Problem
+            ? e.message.slice(0, 200)
+            : "Check source permissions, AI settings or returned evidence.",
       });
     });
   }

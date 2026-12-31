@@ -22,7 +22,8 @@ export const safeUrl = z
   .url({ protocol: /^https$/ })
   .max(500)
   .refine(
-    (v) => !new URL(v).username && !new URL(v).password,
+    // Refinements also run on text that is not a URL, such as a blank field.
+    (v) => !URL.canParse(v) || (!new URL(v).username && !new URL(v).password),
     "Use a public HTTPS URL",
   );
 export const optionalUrl = safeUrl.or(z.literal("")).nullish();
@@ -80,7 +81,10 @@ export const contact = z.object({
   linkedin: z
     .url({ hostname: /^(www\.)?linkedin\.com$/, protocol: /^https$/ })
     .max(500)
-    .refine((s) => new URL(s).pathname.startsWith("/in/"))
+    .refine(
+      (s) => !URL.canParse(s) || new URL(s).pathname.startsWith("/in/"),
+      "Use a personal LinkedIn profile URL",
+    )
     .or(z.literal(""))
     .nullish(),
 });

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Layers3, X } from "lucide-react";
 export type Row = Record<string, any>;
 export type Data = {
@@ -10,13 +11,7 @@ export type Data = {
   resources: Row[];
   reps: Row[];
   prices: Row[];
-  activities: Row[];
-  contacts: Row[];
-  facts: Row[];
-  evidence: Row[];
   campaigns: Row[];
-  attempts: Row[];
-  steps: Row[];
   team: { members: Row[]; invites: Row[] };
   runs: Row[];
   leads: Row[];
@@ -52,6 +47,31 @@ export async function api(
   const out = await res.json();
   if (!res.ok) throw new Error(out.error || "Request failed");
   return out;
+}
+// Rows for one open record. Never cached, so forms always start from fresh data.
+export function useDetail(paths: Record<string, string>) {
+  return useQuery({
+    queryKey: ["detail", ...Object.values(paths)],
+    queryFn: async () =>
+      Object.fromEntries(
+        await Promise.all(
+          Object.entries(paths).map(async ([k, path]) => [k, await api(path)]),
+        ),
+      ) as Record<string, Row[]>,
+    gcTime: 0,
+  });
+}
+export function Waiting({ query }: { query: ReturnType<typeof useDetail> }) {
+  return query.error ? (
+    <div className="error" role="alert">
+      {query.error.message}{" "}
+      <button onClick={() => query.refetch()}>Retry</button>
+    </div>
+  ) : (
+    <p role="status" className="waiting">
+      Loading…
+    </p>
+  );
 }
 export function Logo({ brand }: { brand: string }) {
   return (

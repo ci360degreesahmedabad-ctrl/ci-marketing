@@ -8,6 +8,11 @@ import { auth, account, identify } from "./auth";
 import { crm } from "./crm";
 import { machine } from "./outreach";
 export const app = express();
+// Number of trusted reverse proxies, so rate limits see the visitor's address.
+const hops = Number(process.env.TRUST_PROXY || 0);
+if (!Number.isInteger(hops) || hops < 0 || hops > 5)
+  throw Error("TRUST_PROXY must be a number of proxies from 0 to 5");
+app.set("trust proxy", hops);
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -54,13 +59,11 @@ app.get("/{*path}", (_req, res) =>
 );
 const errors: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof ZodError) {
-    res
-      .status(422)
-      .json({
-        error: err.issues
-          .map((i) => i.path.join(".") + " " + i.message)
-          .join(", "),
-      });
+    res.status(422).json({
+      error: err.issues
+        .map((i) => i.path.join(".") + " " + i.message)
+        .join(", "),
+    });
     return;
   }
   if (err instanceof Problem) {

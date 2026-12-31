@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { actions, day, stages } from "../../packages/shared/index";
-import { Field, Form, type Page, type Row } from "./core";
+import { Field, Form, useDetail, Waiting, type Page, type Row } from "./core";
 import { Badge } from "./sales";
 import { Profile } from "./leads";
 type Props = Page & { item: Row; kind: string };
@@ -8,11 +8,17 @@ const outlook = (to: string, body: string, subject = "") =>
   "https://outlook.office.com/mail/deeplink/compose?" +
   new URLSearchParams({ to, body, subject });
 function Activity({ item: c, data, open, save }: Props) {
-  const records = data.activities.filter((a) => a.companyId === c.id);
+  const by = "?companyId=" + c.id;
+  const detail = useDetail({
+    activities: "activities" + by,
+    contacts: "contacts" + by,
+  });
   const [text, set] = useState(
     "Hello, would Thursday work for a short walkthrough of our presentation?",
   );
-  const person = data.contacts.find((p) => p.companyId === c.id && p.email);
+  if (!detail.data) return <Waiting query={detail} />;
+  const records = detail.data.activities,
+    person = detail.data.contacts.find((p) => p.email);
   return (
     <>
       <div className="line">
@@ -111,16 +117,20 @@ function Activity({ item: c, data, open, save }: Props) {
   );
 }
 function Editor({ item: c, data, save, open }: Props) {
-  const steps = data.steps
-    .filter((s) => s.campaignId === c.id)
-    .sort((a, b) => a.position - b.position);
+  const detail = useDetail({
+    steps: "steps?campaignId=" + c.id,
+    attempts: "attempts?campaignId=" + c.id,
+    contacts: "contacts?id=" + c.contactId,
+  });
   const owner = data.user.role === "owner",
     edit =
       owner && !c.sent && ["draft", "manual", "scheduled"].includes(c.status);
   const [changed, dirty] = useState(false);
+  if (!detail.data) return <Waiting query={detail} />;
+  const steps = detail.data.steps.sort((a, b) => a.position - b.position);
   const path = "campaigns/" + c.id + "/",
     current = steps[c.sent],
-    person = data.contacts.find((x) => x.id === c.contactId);
+    person = detail.data.contacts[0];
   const manual =
     owner && c.status === "manual" && Date.parse(c.nextAt) <= Date.now();
   return (
@@ -234,13 +244,11 @@ function Editor({ item: c, data, save, open }: Props) {
           )}
         </section>
       )}
-      {data.attempts
-        .filter((a) => a.campaignId === c.id)
-        .map((a) => (
-          <p key={a.id}>
-            Step {a.stepNo + 1} · {a.state} · {a.receipt || "No receipt"}
-          </p>
-        ))}
+      {detail.data.attempts.map((a) => (
+        <p key={a.id}>
+          Step {a.stepNo + 1} · {a.state} · {a.receipt || "No receipt"}
+        </p>
+      ))}
     </>
   );
 }

@@ -11,8 +11,10 @@ test(
     assert.ok(new URL(url).pathname.endsWith("_test"));
     process.env.DATABASE_URL = url;
     process.env.NODE_ENV = "test";
+    process.env.TRUST_PROXY = "1";
     const { app } = await import("../apps/api/app");
-    const { scope, pool, tx, hash, one } = await import("../apps/api/db");
+    const { scope, pool, tx, hash, one, Problem } =
+      await import("../apps/api/db");
     const { tick, work } = await import("../apps/api/leads");
     const { register } = await import("../apps/api/auth");
     const { dispatch, receive } = await import("../apps/api/outreach");
@@ -82,6 +84,63 @@ test(
       .set("x-astra", "1")
       .send({ email, password: pass, invite: invite.body.token })
       .expect(400);
+    // Revoked members lose access at once and can be invited back.
+    const signIn = (data: object) =>
+      member
+        .post(urlBase + "auth/login")
+        .set("x-astra", "1")
+        .send(data);
+    const team = (await agent.get(urlBase + "team").expect(200)).body.members;
+    const memberId = team.find((m: { email: string }) => m.email === email).id;
+    await member.get(urlBase + "contacts").expect(200);
+    await post("team/" + memberId + "/revoke", { invite: false }).expect(200);
+    await member.get(urlBase + "contacts").expect(401);
+    const rejoin = await post("team/invite", { email, role: "editor" }).expect(
+      200,
+    );
+    await signIn({ email, password: pass, invite: rejoin.body.token }).expect(
+      200,
+    );
+    assert.equal((await s.get("members", memberId)).role, "editor");
+    const extra = await post("team/invite", { email, role: "member" }).expect(
+      200,
+    );
+    await signIn({ email, password: pass, invite: extra.body.token }).expect(
+      409,
+    );
+    // Archived companies can be found and restored.
+    const domain = "archive-" + randomUUID() + ".com";
+    const old = (
+      await post("companies", { ...deal, domain, name: "Old " + domain })
+    ).body.id;
+    await post("companies/" + old + "/archive", { version: 1 }).expect(200);
+    const clash = await post("companies", { ...deal, domain }).expect(409);
+    assert.match(clash.body.error, /is archived with this website/);
+    const listed = await agent
+      .get(urlBase + "companies?archived=1&q=" + domain)
+      .expect(200);
+    assert.deepEqual(
+      listed.body.items.map((c: { id: string }) => c.id),
+      [old],
+    );
+    await post("companies/" + old + "/restore", { version: 2 }).expect(200);
+    await post("companies/" + old + "/restore", { version: 3 }).expect(409);
+    await post("companies", { ...deal, domain }).expect(409);
+    // Record filters return only that record, and never another workspace's.
+    const own = (
+      await agent.get(urlBase + "activities?companyId=" + id).expect(200)
+    ).body;
+    assert.ok(own.length);
+    assert.ok(own.every((a: { companyId: string }) => a.companyId === id));
+    const outside = await scope(other.id).first(
+      "SELECT companyId FROM activities WHERE w=? LIMIT 1",
+    );
+    assert.deepEqual(
+      (await agent.get(urlBase + "activities?companyId=" + outside.companyId))
+        .body,
+      [],
+    );
+    await agent.get(urlBase + "activities?companyId=x").expect(422);
     const token = randomUUID();
     process.env.MACHINE_KEYS = JSON.stringify([
       { workspace: w, scope: "search", digest: hash(token) },
@@ -189,6 +248,103 @@ test(
       for (const k of [campaign, linked])
         assert.equal((await s.get("campaigns", k)).status, kind);
     }
+    // An opted-out address on a second contact must not hold up other sends.
+    const shared = randomUUID() + "@example.test";
+    const queue = [];
+    for (const address of [shared, shared, randomUUID() + "@example.test"]) {
+      const contactId = (
+        await post("contacts", {
+          companyId,
+          name: "Queue Person",
+          role: "CEO",
+          email: address,
+        }).expect(200)
+      ).body.id;
+      const [campaign] = (
+        await post("campaigns/generate", {
+          contactId,
+          offer: "A pilot",
+          tone: "Warm",
+          sender: "Alex",
+          cta: "Meet?",
+        }).expect(200)
+      ).body.ids;
+      await post("campaigns/" + campaign + "/approve", { version: 1 }).expect(
+        200,
+      );
+      queue.push({ contactId, campaign });
+    }
+    await post("contacts/" + queue[0].contactId + "/event", {
+      kind: "opted out",
+    }).expect(200);
+    for (const [i, { campaign }] of queue.slice(1).entries())
+      await s.exec(
+        "UPDATE campaigns SET status='scheduled',nextAt='2019-01-0" +
+          (i + 1) +
+          "' WHERE w=? AND id=?",
+        [campaign],
+      );
+    const delivered: string[] = [];
+    await dispatch(w, at, async (p) => {
+      delivered.push(p.campaignId);
+      return { state: "sent", receipt: "test-receipt" };
+    });
+    assert.deepEqual(delivered, [queue[2].campaign]);
+    assert.equal(
+      (await s.get("campaigns", queue[1].campaign)).status,
+      "stopped",
+    );
+    // A retry reuses finished sources, and a last failure keeps the rest.
+    const letters = () =>
+      "Co " + randomUUID().replace(/[^a-z]/g, "") + "x".repeat(3);
+    const rule = await s.first("SELECT * FROM rules WHERE w=?");
+    const bad = "https://broken-" + randomUUID() + ".example/";
+    await s.add("sources", { ruleId: rule.id, url: bad });
+    const day = (n: number) => new Date(+at + n * 86400000);
+    const search = async (n: number, failures: number, status = 502) => {
+      const { runId } = await tick(w, day(n));
+      const calls: string[] = [];
+      let left = failures;
+      for (let i = 0; i < 3; i++)
+        await work(w, async (_w, url) => {
+          calls.push(url);
+          if (url === bad && left-- > 0) throw new Problem(status, "Test stop");
+          return [fixture(letters() + letters())];
+        });
+      const job = await s.first("SELECT * FROM jobs WHERE w=? AND runId=?", [
+        runId,
+      ]);
+      assert.equal(job.results, null);
+      return { calls, run: await s.get("runs", runId!) };
+    };
+    const total = Number(
+      (await s.first("SELECT COUNT(*) n FROM sources WHERE w=?")).n,
+    );
+    const retried = await search(400, 1);
+    assert.equal(retried.calls.length, total + 1);
+    assert.equal(retried.run.status, "complete");
+    assert.equal(retried.run.found, total);
+    assert.equal(retried.run.error, null);
+    const partial = await search(401, 9);
+    assert.equal(partial.calls.length, total + 2);
+    assert.equal(partial.run.status, "complete");
+    assert.equal(partial.run.found, total - 1);
+    assert.match(partial.run.error, /1 of \d+ sources failed. Test stop/);
+    const limited = await search(402, 9, 429);
+    assert.equal(limited.calls.length, total);
+    assert.equal(limited.run.status, "complete");
+    await s.exec("DELETE FROM sources WHERE w=? AND url=?", [bad]);
+    // Sign-in limits apply per visitor, and successful sign-ins are free.
+    const attempt = (ip: string, password: string) =>
+      request(app)
+        .post(urlBase + "auth/login")
+        .set("x-astra", "1")
+        .set("X-Forwarded-For", "203.0.113.99, " + ip)
+        .send({ email, password });
+    for (let i = 0; i < 35; i++) await attempt("198.51.100.1", "x").expect(401);
+    await attempt("198.51.100.1", pass).expect(429);
+    for (let i = 0; i < 40; i++)
+      await attempt("198.51.100.2", pass).expect(200);
     await post("auth/logout", {}).expect(200);
     await agent.get(urlBase + "dashboard").expect(401);
   },

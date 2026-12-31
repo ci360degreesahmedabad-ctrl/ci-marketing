@@ -5,6 +5,8 @@ x-app: &app
     DATABASE_URL: mysql://astra:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}@mysql:3306/astra
     BIND: 0.0.0.0
     PORT: 4180
+    # nginx is one proxy. Add one for each trusted proxy in front of it.
+    TRUST_PROXY: ${TRUST_PROXY:-1}
     NODE_ENV: ${NODE_ENV:-development}
     DEMO: ${DEMO:-false}
     PRODUCT_NAME: ${PRODUCT_NAME:-Astra}

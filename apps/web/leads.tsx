@@ -11,7 +11,7 @@ import {
   Mail,
   Linkedin,
 } from "lucide-react";
-import { Field, Form, type Page, type Row } from "./core";
+import { Field, Form, useDetail, Waiting, type Page, type Row } from "./core";
 import { Metrics } from "./sales";
 export function Leads({ view, data, go, open, save }: Page & { view: string }) {
   const r = data.rules,
@@ -291,7 +291,6 @@ export function Outreach({ data, open }: Page) {
           ))}
         </div>
         {list.map((c) => {
-          const person = data.contacts.find((p) => p.id === c.contactId);
           return (
             <button
               key={c.id}
@@ -306,11 +305,11 @@ export function Outreach({ data, open }: Page) {
               }
             >
               <div>
-                <b>{person?.name}</b>
-                <p>{person?.role}</p>
+                <b>{c.person}</b>
+                <p>{c.personRole}</p>
               </div>
               <span>
-                {data.companies.find((d) => d.id === person?.companyId)?.name ||
+                {data.companies.find((d) => d.id === c.companyId)?.name ||
                   "Archived"}
               </span>
               <span>
@@ -337,13 +336,19 @@ export function Outreach({ data, open }: Page) {
 export function Profile({ item: c, data, open, save }: Page & { item: Row }) {
   const candidate = c.table === "leads",
     key = candidate ? "candidateId" : "companyId";
-  const people = data.contacts.filter(
-      (x) => x[key] === c.id && x.name !== "[erased]",
-    ),
-    facts = data.facts.filter((x) => x[key] === c.id);
+  const by = "?" + key + "=" + c.id;
+  const detail = useDetail({
+    contacts: "contacts" + by,
+    facts: "facts" + by,
+    evidence: "evidence" + by,
+  });
   const [contacts, set] = useState(!!c.showPeople);
+  if (!detail.data) return <Waiting query={detail} />;
+  const people = detail.data.contacts.filter((x) => x.name !== "[erased]"),
+    facts = detail.data.facts,
+    sources = detail.data.evidence;
   const evidence = (id: string) => {
-    const ref = data.evidence.find((e) => e.id === id);
+    const ref = sources.find((e) => e.id === id);
     return ref ? (
       <details>
         <summary>Source excerpt</summary>
