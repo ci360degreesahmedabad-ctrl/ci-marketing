@@ -1,0 +1,346 @@
+CREATE TABLE users (
+ id CHAR(36) PRIMARY KEY,
+ email VARCHAR(254) NOT NULL UNIQUE,
+ passwordHash VARCHAR(255) NOT NULL,
+ verified BOOLEAN NOT NULL DEFAULT 0,
+ created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE workspaces (
+ id CHAR(36) PRIMARY KEY,
+ name VARCHAR(130) NOT NULL,
+ zone VARCHAR(80) NOT NULL DEFAULT 'UTC',
+ retentionDays INT DEFAULT 365,
+ demo BOOLEAN NOT NULL DEFAULT 0,
+ created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE tokens (
+ id CHAR(64) PRIMARY KEY,
+ userId CHAR(36) NOT NULL,
+ kind VARCHAR(20) NOT NULL,
+ expires DATETIME(3) NOT NULL,
+ FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE members (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  userId CHAR(36) NOT NULL, role ENUM('owner','editor','member') NOT NULL, UNIQUE(w,userId), FOREIGN KEY (userId) REFERENCES users(id),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE sessions (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  memberId CHAR(36) NOT NULL,
+  tokenHash CHAR(64) NOT NULL UNIQUE, csrf CHAR(64) NOT NULL, expires DATETIME(3) NOT NULL,
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,memberId) REFERENCES members(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE invites (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  email VARCHAR(254) NOT NULL, role VARCHAR(20) NOT NULL, tokenHash CHAR(64) NOT NULL UNIQUE, expires DATETIME(3) NOT NULL, used BOOLEAN DEFAULT 0, INDEX(w,email),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE reps (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  name VARCHAR(100) NOT NULL, UNIQUE(w,name),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE prices (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  name VARCHAR(120) NOT NULL, amount DECIMAL(16,2) NOT NULL, currency CHAR(3) NOT NULL,
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE news (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  title VARCHAR(180) NOT NULL, category VARCHAR(80) NOT NULL, body TEXT NOT NULL, url VARCHAR(500), posted DATE NOT NULL,
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE resources (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  title VARCHAR(180) NOT NULL, category VARCHAR(80) NOT NULL, body TEXT NOT NULL, url VARCHAR(500), posted DATE NOT NULL,
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE rules (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  brief TEXT NOT NULL, zone VARCHAR(80) NOT NULL, startAt CHAR(5) NOT NULL, enabled BOOLEAN DEFAULT 0, autoAdd BOOLEAN DEFAULT 0, threshold INT DEFAULT 85, UNIQUE(w),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE sources (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  ruleId CHAR(36) NOT NULL,
+  url VARCHAR(500) NOT NULL, UNIQUE(w,url),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,ruleId) REFERENCES rules(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE runs (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  ruleId CHAR(36) NOT NULL,
+  localDay DATE NOT NULL, status VARCHAR(25) DEFAULT 'queued', pages INT DEFAULT 0, duplicates INT DEFAULT 0, found INT DEFAULT 0, imported INT DEFAULT 0, approved INT DEFAULT 0, error VARCHAR(200), UNIQUE(w,ruleId,localDay),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,ruleId) REFERENCES rules(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE companies (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  repId CHAR(36) NULL,
+  name VARCHAR(130) NOT NULL, normalized VARCHAR(150) NOT NULL, domain VARCHAR(253), stage VARCHAR(30) NOT NULL DEFAULT 'Suspect', status VARCHAR(20) DEFAULT 'active', notes TEXT, presentation VARCHAR(500), lastAt DATETIME(3), archived BOOLEAN DEFAULT 0, UNIQUE(w,domain), INDEX(w,normalized), INDEX(w,stage,status), INDEX(w,repId),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,repId) REFERENCES reps(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE opportunities (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  companyId CHAR(36) NOT NULL,
+  amount DECIMAL(16,2) NOT NULL, currency CHAR(3) NOT NULL, UNIQUE(w,companyId),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,companyId) REFERENCES companies(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE tasks (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  companyId CHAR(36) NOT NULL,
+  title VARCHAR(180) NOT NULL, due DATE, UNIQUE(w,companyId), INDEX(w,due),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,companyId) REFERENCES companies(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE activities (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  companyId CHAR(36) NOT NULL,
+  actorId CHAR(36) NULL,
+  kind VARCHAR(40) NOT NULL, note TEXT NOT NULL, snapshot JSON, undone BOOLEAN DEFAULT 0, INDEX(w,companyId,created),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,companyId) REFERENCES companies(w,id),
+  FOREIGN KEY (w,actorId) REFERENCES members(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE candidates (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  runId CHAR(36) NOT NULL,
+  companyId CHAR(36) NULL,
+  name VARCHAR(130) NOT NULL, normalized VARCHAR(150) NOT NULL, domain VARCHAR(253) NOT NULL, score INT NOT NULL, reason TEXT, status VARCHAR(20) DEFAULT 'review', UNIQUE(w,domain), INDEX(w,normalized), INDEX(w,status),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,runId) REFERENCES runs(w,id),
+  FOREIGN KEY (w,companyId) REFERENCES companies(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE evidence (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  candidateId CHAR(36) NULL,
+  companyId CHAR(36) NULL,
+  url VARCHAR(500) NOT NULL, excerpt TEXT NOT NULL, observed DATE NOT NULL,
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,candidateId) REFERENCES candidates(w,id),
+  FOREIGN KEY (w,companyId) REFERENCES companies(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE facts (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  candidateId CHAR(36) NULL,
+  companyId CHAR(36) NULL,
+  evidenceId CHAR(36) NULL,
+  field VARCHAR(50) NOT NULL, detail TEXT NOT NULL, currency CHAR(3), fiscalYear VARCHAR(20), verified BOOLEAN DEFAULT 0,
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,candidateId) REFERENCES candidates(w,id),
+  FOREIGN KEY (w,companyId) REFERENCES companies(w,id),
+  FOREIGN KEY (w,evidenceId) REFERENCES evidence(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE contacts (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  candidateId CHAR(36) NULL,
+  companyId CHAR(36) NULL,
+  evidenceId CHAR(36) NULL,
+  name VARCHAR(130) NOT NULL, role VARCHAR(90) NOT NULL, designation VARCHAR(130), email VARCHAR(254), phone VARCHAR(50), linkedin VARCHAR(500), verified BOOLEAN DEFAULT 0, INDEX(w,email),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,candidateId) REFERENCES candidates(w,id),
+  FOREIGN KEY (w,companyId) REFERENCES companies(w,id),
+  FOREIGN KEY (w,evidenceId) REFERENCES evidence(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE campaigns (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  contactId CHAR(36) NOT NULL,
+  channel ENUM('email','linkedin') NOT NULL, recipient VARCHAR(500) NOT NULL, sender VARCHAR(130) NOT NULL, status VARCHAR(30) DEFAULT 'draft', sent INT DEFAULT 0, nextAt DATETIME(3), INDEX(w,status,nextAt),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,contactId) REFERENCES contacts(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE steps (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  campaignId CHAR(36) NOT NULL,
+  position INT NOT NULL, subject VARCHAR(200), body TEXT NOT NULL, UNIQUE(w,campaignId,position),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,campaignId) REFERENCES campaigns(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE approvals (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  campaignId CHAR(36) NOT NULL,
+  memberId CHAR(36) NOT NULL,
+  contentVersion INT NOT NULL, recipient VARCHAR(500) NOT NULL, UNIQUE(w,campaignId,contentVersion),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,campaignId) REFERENCES campaigns(w,id),
+  FOREIGN KEY (w,memberId) REFERENCES members(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE attempts (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  campaignId CHAR(36) NOT NULL,
+  approvalId CHAR(36) NOT NULL,
+  stepNo INT NOT NULL, state VARCHAR(24) NOT NULL, receipt VARCHAR(250), UNIQUE(w,campaignId,stepNo),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,campaignId) REFERENCES campaigns(w,id),
+  FOREIGN KEY (w,approvalId) REFERENCES approvals(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE events (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  contactId CHAR(36) NOT NULL,
+  eventKey VARCHAR(180) NOT NULL, kind VARCHAR(32) NOT NULL, UNIQUE(w,eventKey),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,contactId) REFERENCES contacts(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE suppressions (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  identityHash CHAR(64) NOT NULL, UNIQUE(w,identityHash),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE jobs (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  runId CHAR(36) NOT NULL,
+  status VARCHAR(25) DEFAULT 'queued', tries INT DEFAULT 0, leaseUntil DATETIME(3), leaseId CHAR(36), UNIQUE(w,runId), INDEX(w,status,leaseUntil),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,runId) REFERENCES runs(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE audit (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  memberId CHAR(36) NULL,
+  action VARCHAR(100) NOT NULL, target CHAR(36), INDEX(w,created),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w,memberId) REFERENCES members(w,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE usage_daily (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  dayKey DATE NOT NULL, calls INT NOT NULL, UNIQUE(w,dayKey),
+  PRIMARY KEY(w,id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
