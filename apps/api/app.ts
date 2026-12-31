@@ -8,6 +8,11 @@ import { auth, account, identify } from "./auth";
 import { crm } from "./crm";
 import { machine } from "./outreach";
 export const app = express();
+// Number of trusted reverse proxies, so rate limits see the visitor's address.
+const hops = Number(process.env.TRUST_PROXY || 0);
+if (!Number.isInteger(hops) || hops < 0 || hops > 5)
+  throw Error("TRUST_PROXY must be a number of proxies from 0 to 5");
+app.set("trust proxy", hops);
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -20,6 +25,24 @@ app.use(
       process.env.NODE_ENV === "production" ? undefined : false,
   }),
 );
+// Log which forwarded addresses repeat, as letters, so TRUST_PROXY can be set
+// without recording anyone's address.
+const chains = new Set<string>();
+app.use((req, res, next) => {
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  const list = (req.get("x-forwarded-for") || "").split(",").slice(-9);
+  const names = [...new Set(list.map((x) => x.trim()))];
+  const chain = list.map((x) => "ABCDEFGHI"[names.indexOf(x.trim())]).join(" ");
+  if (chains.size < 4 && !chains.has(chain)) {
+    chains.add(chain);
+    console.log(
+      list[0]
+        ? `Forwarded addresses: ${chain}. TRUST_PROXY: ${hops}.`
+        : `No forwarded addresses. TRUST_PROXY: ${hops}.`,
+    );
+  }
+  next();
+});
 app.get("/health", async (_req, res) => {
   await one("SELECT 1");
   res.json({ ok: true });
@@ -54,13 +77,11 @@ app.get("/{*path}", (_req, res) =>
 );
 const errors: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof ZodError) {
-    res
-      .status(422)
-      .json({
-        error: err.issues
-          .map((i) => i.path.join(".") + " " + i.message)
-          .join(", "),
-      });
+    res.status(422).json({
+      error: err.issues
+        .map((i) => i.path.join(".") + " " + i.message)
+        .join(", "),
+    });
     return;
   }
   if (err instanceof Problem) {

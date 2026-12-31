@@ -61,19 +61,34 @@ const tables = [
   "resources",
   "reps",
   "prices",
-  "activities",
-  "contacts",
-  "facts",
-  "evidence",
   "campaigns",
-  "steps",
-  "attempts",
   "team",
   "runs",
   "leads",
   "search-rules",
   "integrations",
 ];
+const fetchTables = async (names: string[]) => {
+  const records = Object.fromEntries(
+    await Promise.all(names.map(async (t) => [t, await api(t)])),
+  );
+  if (records["search-rules"]) records.rules = records["search-rules"];
+  if (records.dashboard) records.companies = records.dashboard;
+  return records;
+};
+// What each kind of save can change. Anything not listed reloads the workspace.
+const affected: Record<string, string[]> = {
+  companies: ["dashboard", "campaigns"],
+  contacts: ["campaigns"],
+  campaigns: ["campaigns"],
+  leads: ["leads", "dashboard", "runs"],
+  "search-rules": ["search-rules"],
+  news: ["news"],
+  resources: ["resources"],
+  prices: ["prices"],
+  reps: ["reps", "dashboard"],
+  team: ["team"],
+};
 async function load() {
   const config = await api("auth/config");
   document.title = config.brand + " | Prospect Desk";
@@ -84,17 +99,13 @@ async function load() {
     if ((e as Error).message === "Sign in required") return { config };
     throw e;
   }
-  const records = Object.fromEntries(
-    await Promise.all(tables.map(async (t) => [t, await api(t)])),
-  );
+  const records = await fetchTables(tables);
   return {
     config,
     data: {
       ...records,
       ...config,
       user,
-      rules: records["search-rules"],
-      companies: records.dashboard,
     } as Data,
   };
 }
@@ -150,12 +161,25 @@ function App() {
     warn("");
     try {
       const out = await api(p, b, user.csrf, method);
-      const r = await query.refetch();
-      if (r.error) throw r.error;
+      const names = affected[p.split("/")[0]];
+      if (names) {
+        const fresh = await fetchTables(names);
+        client.setQueryData<Awaited<ReturnType<typeof load>>>(
+          ["workspace"],
+          (old) =>
+            old?.data ? { ...old, data: { ...old.data, ...fresh } } : old,
+        );
+      } else {
+        const r = await query.refetch();
+        if (r.error) throw r.error;
+      }
+      if (p.startsWith("companies"))
+        void client.invalidateQueries({ queryKey: ["archived"] });
       show(null);
       tell("Saved");
       if (after) after(out);
       else if (out.token) open("Invitation code", out);
+      else if (out.reset) open("Reset code", out);
     } catch (e) {
       warn((e as Error).message);
       document.querySelector("dialog")?.scrollTo(0, 0);

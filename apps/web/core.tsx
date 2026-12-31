@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Layers3, X } from "lucide-react";
 export type Row = Record<string, any>;
 export type Data = {
@@ -10,13 +11,7 @@ export type Data = {
   resources: Row[];
   reps: Row[];
   prices: Row[];
-  activities: Row[];
-  contacts: Row[];
-  facts: Row[];
-  evidence: Row[];
   campaigns: Row[];
-  attempts: Row[];
-  steps: Row[];
   team: { members: Row[]; invites: Row[] };
   runs: Row[];
   leads: Row[];
@@ -52,6 +47,31 @@ export async function api(
   const out = await res.json();
   if (!res.ok) throw new Error(out.error || "Request failed");
   return out;
+}
+// Rows for one open record. Never cached, so forms always start from fresh data.
+export function useDetail(paths: Record<string, string>) {
+  return useQuery({
+    queryKey: ["detail", ...Object.values(paths)],
+    queryFn: async () =>
+      Object.fromEntries(
+        await Promise.all(
+          Object.entries(paths).map(async ([k, path]) => [k, await api(path)]),
+        ),
+      ) as Record<string, Row[]>,
+    gcTime: 0,
+  });
+}
+export function Waiting({ query }: { query: ReturnType<typeof useDetail> }) {
+  return query.error ? (
+    <div className="error" role="alert">
+      {query.error.message}{" "}
+      <button onClick={() => query.refetch()}>Retry</button>
+    </div>
+  ) : (
+    <p role="status" className="waiting">
+      Loading…
+    </p>
+  );
 }
 export function Logo({ brand }: { brand: string }) {
   return (
@@ -225,6 +245,7 @@ export function Auth({ config, reload }: { config: Row; reload: () => void }) {
                 (
                   {
                     "Sign in": "login",
+                    "Join with invitation": "join",
                     "Create workspace": "signup",
                     "Request code": "request",
                     "Confirm code": "confirm",
@@ -247,6 +268,9 @@ export function Auth({ config, reload }: { config: Row; reload: () => void }) {
                 />
               </>
             )}
+            {mode === "Join with invitation" && (
+              <Field label="Invitation code" k="invite" />
+            )}
             {mode === "Confirm code" && (
               <Field label="Verification or reset code" k="token" />
             )}
@@ -266,7 +290,7 @@ export function Auth({ config, reload }: { config: Row; reload: () => void }) {
             )}
             {mode === "Sign in" && (
               <details>
-                <summary>Have an invitation?</summary>
+                <summary>Have an account and an invitation?</summary>
                 <Field label="Invitation code" k="invite" optional />
               </details>
             )}
@@ -285,7 +309,12 @@ export function Auth({ config, reload }: { config: Row; reload: () => void }) {
             </button>
           )}
           <div className="row">
-            {["Sign in", "Create workspace", "Request code", "Confirm code"]
+            {[
+              "Sign in",
+              "Join with invitation",
+              ...(config.signup ? ["Create workspace", "Request code"] : []),
+              "Confirm code",
+            ]
               .filter((x) => x !== mode)
               .map((x) => (
                 <button

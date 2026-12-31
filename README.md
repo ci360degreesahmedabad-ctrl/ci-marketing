@@ -26,13 +26,49 @@ npm run build
 npm start
 ```
 
-Run `npm run worker` in a second terminal. Rebuild after changing the frontend. `npm run dev` watches the API. Prisma deploys the versioned SQL in database/migrations. The API uses parameterized mysql2 queries. For a fresh real workspace use a separate empty database, DEMO=false, NODE_ENV=production, HTTPS, and a configured account relay. Never seed production. Set the desired workspace time zone at signup. The demo is intentionally a separate environment.
+Run `npm run worker` in a second terminal. Rebuild after changing the frontend. `npm run dev` watches the API. Prisma deploys the versioned SQL in database/migrations. The API uses parameterized mysql2 queries. For a fresh real workspace use a separate empty database, DEMO=false, NODE_ENV=production, HTTPS, and either a super admin or a configured account relay. Never seed production. Set the desired workspace time zone at signup. The demo is intentionally a separate environment.
+
+## Managed Node hosting
+
+For hosts that run one JavaScript file, such as Hostinger web apps, import the repository and use `npm run build` as the build command, `server.mjs` as the entry file and Node 24. Create an empty MySQL or MariaDB database and set these variables for a demo.
+
+```sh
+DATABASE_URL=mysql://USER:PASSWORD@127.0.0.1:3306/DATABASE
+DEMO=true
+NODE_ENV=development
+SETUP_ON_START=true
+TRUST_PROXY=1
+```
+
+URL-encode special characters in the password. SETUP_ON_START applies migrations at each start and, in demo mode, adds the sample data once. The host must supply PORT. Anyone with the address of a public demo can sign in as the sample owner, so never enter real records.
+For real data, use a different empty database and these variables instead.
+
+```sh
+DATABASE_URL=mysql://USER:PASSWORD@127.0.0.1:3306/DATABASE
+DEMO=false
+NODE_ENV=production
+SETUP_ON_START=true
+WORKER_IN_APP=true
+TRUST_PROXY=1
+SUPER_ADMIN_EMAIL=you@example.com
+SUPER_ADMIN_PASSWORD=
+```
+
+WORKER_IN_APP runs the worker inside the web process, because these hosts have no separate one. It stops whenever the host stops the app. The log shows the forwarded addresses of a request as letters, such as `A B`, where a repeated letter is the same address. Send one normal request and one with a made-up X-Forwarded-For header, then set TRUST_PROXY to the position, counted from the right, that holds the visitor in both. A wrong value makes sign-in limits count a proxy, or lets visitors avoid them.
+
+## Super admin
+
+With `server.mjs`, setting SUPER_ADMIN_EMAIL always turns demo mode off and production mode on, whatever DEMO and NODE_ENV say. Remove it to run a demo.
+
+Set SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD (12 to 128 characters) and restart the API. It creates that login as the owner of a new workspace, in UTC until changed under Settings. The variables win at every start, so changing the password there and restarting replaces a lost password and signs out open sessions. Changing the email creates another super admin and leaves the earlier account as an ordinary owner. Problems are logged as `Super admin not set up`.
+
+No email service is needed. Without ACCOUNT_RELAY, public signup is closed and Invite teammate shows a code to send privately. A new teammate enters it under **Join with invitation** and chooses a password. Under Team, the super admin can also create a 30-minute reset code for a teammate, who enters it under **Confirm code**.
 
 ## Verification and delivery
 
 Use a separate disposable database whose name ends in `_test`. Set DATABASE_URL and TEST_DATABASE_URL to its connection string **in the test terminal only**. Run `npm run migrate`, `npm run lint`, `npm run typecheck`, `npm run build`, `npx playwright install chromium --only-shell`, `npm run e2e`, then `npm test`. E2E seeds fictional data and writes [screen captures](docs/README.md). Without TEST_DATABASE_URL, the Node test runner skips the database suite. Discard test databases between independent CI runs.
 
-GitHub Actions checks pushes and pull requests against disposable MySQL 8.4. Manual runs on main require a version such as v1.0.0. A successful manual run creates only a draft release with a checksum and a source/build archive. Review the draft separately. Hosting is unconfigured. No job deploys or activates integrations.
+GitHub Actions checks pushes and pull requests against disposable MySQL 8.4. Manual runs on main require a version such as v1.0.0. A successful manual run creates only a draft release with a checksum and a source/build archive. Review the draft separately. Hosting is unconfigured. Rate limits count each visitor address, so set TRUST_PROXY to the exact number of trusted proxies in front of the API. Compose defaults to 1 for its nginx. Use 2 when a TLS proxy sits in front of that. No job deploys or activates integrations.
 
 ## Architecture
 
@@ -49,7 +85,7 @@ flowchart LR
   Relay --> Events[n8n event webhook] --> API
 ```
 
-Members log sales activities. Editors also administer companies, reps, prices and shared content. Only owners manage invitations, lead rules, approvals, export and erasure. Sessions are HttpOnly with strict SameSite. Each mutation requires X-Astra and the session CSRF header. Workspace foreign keys isolate linked records. Database timestamps use UTC. The workspace zone controls calendar due dates and scheduling. Archived companies are hidden. Retention purges audit history. Contact erasure anonymizes structured contact and message fields and keeps suppression hashes. Independently review free-form notes, source references, logs outside Astra and backups for personal data.
+Members log sales activities. Editors also administer companies, reps, prices and shared content. Only owners manage invitations, lead rules, approvals, export and erasure. Sessions are HttpOnly with strict SameSite. Each mutation requires X-Astra and the session CSRF header. Workspace foreign keys isolate linked records. Database timestamps use UTC. The workspace zone controls calendar due dates and scheduling. Archived companies are hidden until an editor restores them from Companies with the Archived filter. Restoring does not restart stopped outreach. Revoked members lose access immediately and can be invited again. Retention purges audit history. Contact erasure anonymizes structured contact and message fields and keeps suppression hashes. Independently review free-form notes, source references, logs outside Astra and backups for personal data.
 
 See [API examples](docs/openapi.json) and [provider setup](docs/integrations.md). The example data, sample model responses and test delivery receipts provide no proof of provider access.
 

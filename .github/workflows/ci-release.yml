@@ -97,7 +97,7 @@ jobs:
         id: package
         if: github.event_name == 'workflow_dispatch' && steps.source.outputs.app == 'true'
         run: |
-          tar --exclude=node_modules -czf ci-marketing.tar.gz dist apps packages database n8n package*.json tsconfig.json Dockerfile compose.yaml .env.example README.md tools-setup.mjs
+          tar --exclude=node_modules -czf ci-marketing.tar.gz dist apps packages database n8n package*.json tsconfig.json server.mjs Dockerfile compose.yaml .env.example README.md tools-setup.mjs
           sha256sum ci-marketing.tar.gz > SHA256SUMS
           echo "ready=true" >> "$GITHUB_OUTPUT"
 

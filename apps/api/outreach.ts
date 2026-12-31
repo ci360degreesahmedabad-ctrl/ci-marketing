@@ -4,7 +4,16 @@ import { clock, name, next, sequence } from "../../packages/shared/index";
 import { claude, live } from "./ai";
 import { owner, workspaceLock } from "./auth";
 import { crm, version, write } from "./crm";
-import { check, demo, hash, scope, tx, type Row, type Scope } from "./db";
+import {
+  check,
+  demo,
+  hash,
+  Problem,
+  scope,
+  tx,
+  type Row,
+  type Scope,
+} from "./db";
 import { tick } from "./leads";
 
 const request = z.object({
@@ -172,13 +181,6 @@ crm.get("/integrations", (_req, res) => {
     linkedin: enabled("linkedin"),
   });
 });
-crm.get("/attempts", async (req, res) =>
-  res.json(
-    await scope(req.user.w).list(
-      "SELECT * FROM attempts WHERE w=? ORDER BY created DESC",
-    ),
-  ),
-);
 write("/campaigns/:id/edit", async (s, u, b, k) => {
   owner(u);
   const a = await s.get("campaigns", k, true);
@@ -411,17 +413,6 @@ export async function dispatch(
     if (!testing && (demo || space.demo)) return;
     const time = clock(space.zone, at);
     if (time < "09:00" || time >= "18:00") return;
-    const a = await s.first(
-      "SELECT * FROM campaigns WHERE w=? AND status='scheduled' AND nextAt<=? ORDER BY nextAt LIMIT 1 FOR UPDATE",
-      [at],
-    );
-    if (
-      !a ||
-      (!testing &&
-        (!enabled(a.channel) ||
-          (a.channel === "email" && a.sender !== process.env.VERIFIED_SENDER)))
-    )
-      return;
     if (
       (
         await s.first(
@@ -430,7 +421,31 @@ export async function dispatch(
       ).n >= 20
     )
       return;
-    const approval = await validate(s, a);
+    const channels = ["email", "linkedin"].filter((c) => testing || enabled(c));
+    if (!channels.length) return;
+    let a: Row | undefined, approval: Row | undefined;
+    while (!approval) {
+      // Skip channels and senders that cannot deliver, so they never hold up others.
+      a = await s.first(
+        "SELECT * FROM campaigns WHERE w=? AND status='scheduled' AND nextAt<=? AND channel IN (" +
+          channels.map(() => "?").join(",") +
+          ") AND (? OR channel<>'email' OR sender=?) ORDER BY nextAt,id LIMIT 1 FOR UPDATE",
+        [at, ...channels, testing, process.env.VERIFIED_SENDER || ""],
+      );
+      if (!a) return;
+      try {
+        approval = await validate(s, a);
+      } catch (e) {
+        if (!(e instanceof Problem)) throw e;
+        // Opted out, changed or archived since approval: stop it and move on.
+        await s.exec(
+          "UPDATE campaigns SET status='stopped',nextAt=NULL WHERE w=? AND id=?",
+          [a.id],
+        );
+        await s.audit("campaign.autoStop", a.id);
+      }
+    }
+    if (!a) return;
     const step = await s.first(
       "SELECT subject,body FROM steps WHERE w=? AND campaignId=? AND position=?",
       [a.id, a.sent],
