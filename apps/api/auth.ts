@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import argon2 from "argon2";
+import { hash as hashPassword, verify } from "@node-rs/argon2";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import {
@@ -29,6 +29,8 @@ export const auth = Router();
 const address = z.email().max(254).toLowerCase();
 const password = z.string().min(12).max(128);
 const key = z.string().length(64);
+// Argon2id is the default algorithm; these are its memory, time and thread costs.
+const strength = { memoryCost: 65536, timeCost: 3, parallelism: 4 };
 const secure = process.env.NODE_ENV === "production";
 const cookie = secure ? "__Host-astra" : "astra";
 const current = (req: Request) =>
@@ -102,7 +104,7 @@ export async function register(
 ) {
   const userId = id(),
     w = id(),
-    passwordHash = await argon2.hash(pass, { type: argon2.argon2id });
+    passwordHash = await hashPassword(pass, strength);
   await tx(async (db) => {
     await run(
       "INSERT INTO users(id,email,passwordHash,verified) VALUES(?,?,?,?)",
@@ -160,7 +162,7 @@ auth.post("/login", async (req, res) => {
     .parse(req.body);
   const u = await one("SELECT * FROM users WHERE email=?", [x.email]);
   check(
-    u && (await argon2.verify(u.passwordHash, x.password)),
+    u && (await verify(u.passwordHash, x.password)),
     "Incorrect email or password",
     401,
   );
@@ -225,7 +227,10 @@ auth.post("/confirm", async (req, res) => {
     else {
       await run(
         "UPDATE users SET passwordHash=? WHERE id=?",
-        [await argon2.hash(password.parse(data.password)), row.userId],
+        [
+          await hashPassword(password.parse(data.password), strength),
+          row.userId,
+        ],
         db,
       );
       await run(
