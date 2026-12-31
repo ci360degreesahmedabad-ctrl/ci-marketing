@@ -25,14 +25,21 @@ app.use(
       process.env.NODE_ENV === "production" ? undefined : false,
   }),
 );
-// Log how many addresses proxies add, so TRUST_PROXY can be set to match.
-const chains = new Set<number>();
+// Log which forwarded addresses repeat, as letters, so TRUST_PROXY can be set
+// without recording anyone's address.
+const chains = new Set<string>();
 app.use((req, res, next) => {
   res.set("X-Robots-Tag", "noindex, nofollow");
-  const n = req.get("x-forwarded-for")?.split(",").length || 0;
-  if (chains.size < 4 && !chains.has(n)) {
-    chains.add(n);
-    console.log(`Forwarded addresses: ${n}. TRUST_PROXY: ${hops}.`);
+  const list = (req.get("x-forwarded-for") || "").split(",").slice(-9);
+  const names = [...new Set(list.map((x) => x.trim()))];
+  const chain = list.map((x) => "ABCDEFGHI"[names.indexOf(x.trim())]).join(" ");
+  if (chains.size < 4 && !chains.has(chain)) {
+    chains.add(chain);
+    console.log(
+      list[0]
+        ? `Forwarded addresses: ${chain}. TRUST_PROXY: ${hops}.`
+        : `No forwarded addresses. TRUST_PROXY: ${hops}.`,
+    );
   }
   next();
 });

@@ -40,7 +40,7 @@ SETUP_ON_START=true
 TRUST_PROXY=1
 ```
 
-URL-encode special characters in the password. SETUP_ON_START applies migrations at each start and, in demo mode, adds the sample data once. The host must supply PORT. Anyone with the address of a public demo can sign in as the sample owner, so never enter real records. 
+URL-encode special characters in the password. SETUP_ON_START applies migrations at each start and, in demo mode, adds the sample data once. The host must supply PORT. Anyone with the address of a public demo can sign in as the sample owner, so never enter real records.
 For real data, use a different empty database and these variables instead.
 
 ```sh
@@ -54,7 +54,7 @@ SUPER_ADMIN_EMAIL=you@example.com
 SUPER_ADMIN_PASSWORD=
 ```
 
-WORKER_IN_APP runs the worker inside the web process, because these hosts have no separate one. It stops whenever the host stops the app. The log prints how many forwarded addresses requests carry. Set TRUST_PROXY to that number, or sign-in limits count the proxy instead of the visitor.
+WORKER_IN_APP runs the worker inside the web process, because these hosts have no separate one. It stops whenever the host stops the app. The log shows the forwarded addresses of a request as letters, such as `A B`, where a repeated letter is the same address. Send one normal request and one with a made-up X-Forwarded-For header, then set TRUST_PROXY to the position, counted from the right, that holds the visitor in both. A wrong value makes sign-in limits count a proxy, or lets visitors avoid them.
 
 ## Super admin
 
