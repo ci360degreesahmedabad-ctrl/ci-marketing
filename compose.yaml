@@ -1,0 +1,102 @@
+name: astra
+x-app: &app
+  build: .
+  environment: &settings
+    DATABASE_URL: mysql://astra:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}@mysql:3306/astra
+    BIND: 0.0.0.0
+    PORT: 4180
+    NODE_ENV: ${NODE_ENV:-development}
+    DEMO: ${DEMO:-false}
+    PRODUCT_NAME: ${PRODUCT_NAME:-Astra}
+    ALLOW_PAID: ${ALLOW_PAID:-false}
+    CLAUDE_KEY: ${CLAUDE_KEY:-}
+    CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+    MAX_AI_CALLS: ${MAX_AI_CALLS:-10}
+  depends_on:
+    mysql:
+      condition: service_healthy
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: astra
+      MYSQL_USER: astra
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  migrate:
+    <<: *app
+    command: ["npm", "run", "migrate"]
+  api:
+    <<: *app
+    environment:
+      <<: *settings
+      ACCOUNT_RELAY: ${ACCOUNT_RELAY:-}
+      ACCOUNT_KEY: ${ACCOUNT_KEY:-}
+      DELIVERY_ENABLED: ${DELIVERY_ENABLED:-false}
+      DELIVERY_URL: ${DELIVERY_URL:-}
+      DELIVERY_KEY: ${DELIVERY_KEY:-}
+      VERIFIED_SENDER: ${VERIFIED_SENDER:-}
+      LINKEDIN_APPROVED: ${LINKEDIN_APPROVED:-false}
+      MACHINE_KEYS: ${MACHINE_KEYS:-[]}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4180/health').then(r=>process.exit(r.ok?0:1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  worker:
+    <<: *app
+    command: ["npm", "run", "worker"]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "process.exit(Date.now()-require('fs').statSync('/tmp/astra-worker').mtimeMs>1200000?1:0)",
+        ]
+      interval: 30s
+      retries: 5
+  web:
+    image: nginx:alpine
+    ports:
+      - "127.0.0.1:4180:80"
+    volumes:
+      - ./apps/web/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 15s
+      retries: 5
+  n8n:
+    image: n8nio/n8n:2
+    profiles: ["automation"]
+    ports:
+      - "127.0.0.1:5678:5678"
+    volumes:
+      - workflows:/home/node/.n8n
+volumes:
+  db:
+  workflows:

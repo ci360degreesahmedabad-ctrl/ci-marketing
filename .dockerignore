@@ -1,0 +1,13 @@
+**
+!apps/
+!apps/**
+!packages/
+!packages/**
+!database/
+!database/**
+!tsconfig.json
+!package*.json
+**/node_modules
+**/.env*
+**/*.key
+**/*.pem
