@@ -49,7 +49,9 @@ app.use("/api", (_req, res) =>
   res.status(404).json({ error: "Unknown route" }),
 );
 app.use(express.static("dist"));
-app.get("/{*path}", (_req, res) => res.sendFile(resolve("dist/index.html")));
+app.get("/{*path}", (_req, res) =>
+  res.sendFile("index.html", { root: resolve("dist") }),
+);
 const errors: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof ZodError) {
     res
