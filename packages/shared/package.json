@@ -1,0 +1,5 @@
+{
+  "name": "@astra/shared",
+  "private": true,
+  "type": "module"
+}
