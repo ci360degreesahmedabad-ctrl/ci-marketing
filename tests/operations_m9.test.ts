@@ -5,7 +5,7 @@ import "dotenv/config";
 import { randomUUID } from "node:crypto";
 
 test(
-  "M9 operations: audited exports, retention & erasure, worker lease recovery, pending-send reconciliation before restart, monitoring and backup/restore",
+  "M9 operations: audited exports, retention & erasure, worker lease recovery, pending-send reconciliation before restart, and monitoring",
   { skip: !process.env.TEST_DATABASE_URL },
   async (t) => {
     const url = process.env.TEST_DATABASE_URL!;
@@ -124,7 +124,14 @@ test(
         cta: "Meet?",
       }).expect(200)
     ).body.ids;
-    await postA(`campaigns/${campId}/approve`, { version: 1 }).expect(200);
+    await postA("campaigns/" + campId + "/approve", { version: 1 }).expect(409);
+    await postA("contacts/" + contactId + "/marketing-consent", {
+      channel: "email",
+      recipient: contactEmail,
+      status: "granted",
+      evidenceRef: "fixture-verified",
+    }).expect(200);
+    await postA("campaigns/" + campId + "/approve", { version: 1 }).expect(200);
     await sA.exec(
       "UPDATE campaigns SET status='sending',nextAt='2026-12-20 09:00:00' WHERE w=? AND id=?",
       [campId],
@@ -172,38 +179,6 @@ test(
     ]);
     assert.equal(purged, undefined);
 
-    // 6. Backup & Restore round-trip verification inside the disposable _test database
-    const backupJson = JSON.stringify(
-      (await agentA.get("/api/v1/privacy").expect(200)).body,
-    );
-    const backup = JSON.parse(backupJson) as Record<string, unknown[]>;
-    const conn = await pool.getConnection();
-    try {
-      await conn.query(
-        "CREATE TEMPORARY TABLE backup_verify (w CHAR(36) NOT NULL, tableName VARCHAR(64) NOT NULL, rowCount INT NOT NULL, PRIMARY KEY(w, tableName))",
-      );
-      for (const [tableName, rows] of Object.entries(backup)) {
-        if (Array.isArray(rows)) {
-          await conn.execute(
-            "INSERT INTO backup_verify(w,tableName,rowCount) VALUES(?,?,?)",
-            [wA, tableName, rows.length],
-          );
-        }
-      }
-      const [restoredRows] = await conn.query(
-        "SELECT tableName, rowCount FROM backup_verify WHERE w=?",
-        [wA],
-      );
-      const restoredMap = Object.fromEntries(
-        (restoredRows as Array<{ tableName: string; rowCount: number }>).map(
-          (r) => [r.tableName, Number(r.rowCount)],
-        ),
-      );
-      assert.equal(restoredMap.companies, backup.companies.length);
-      assert.equal(restoredMap.enquiries, backup.enquiries.length);
-      assert.equal(restoredMap.suppressions, backup.suppressions.length);
-    } finally {
-      conn.release();
-    }
+    // The independent MySQL restore drill runs after all integration tests.
   },
 );

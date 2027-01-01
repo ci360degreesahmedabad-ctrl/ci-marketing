@@ -202,6 +202,15 @@ test(
         verified: 1,
         linkedin: "https://www.linkedin.com/in/example-" + c.id,
       });
+      for (const channel of ["email", "linkedin"]) {
+        const updated = await s.get("contacts", c.id);
+        await post("contacts/" + c.id + "/marketing-consent", {
+          channel,
+          recipient: updated[channel],
+          status: "granted",
+          evidenceRef: "fixture-opt-in",
+        }).expect(200);
+      }
       const result = await post("campaigns/generate", {
         contactId: c.id,
         offer: "A pilot",
@@ -261,6 +270,12 @@ test(
           email: address,
         }).expect(200)
       ).body.id;
+      await post("contacts/" + contactId + "/marketing-consent", {
+        channel: "email",
+        recipient: address,
+        status: "granted",
+        evidenceRef: "fixture-opt-in",
+      }).expect(200);
       const [campaign] = (
         await post("campaigns/generate", {
           contactId,

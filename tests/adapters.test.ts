@@ -83,7 +83,10 @@ test(
       campaign_id: "camp-search-9",
       marketing_opt_in: false,
       user_column_data: [
-        { column_id: "EMAIL", string_value: "gbuyer-" + randomUUID() + "@example.test" },
+        {
+          column_id: "EMAIL",
+          string_value: "gbuyer-" + randomUUID() + "@example.test",
+        },
         { column_id: "FULL_NAME", string_value: "Rohan Mehta" },
         { column_id: "PHONE_NUMBER", string_value: "+919800000001" },
         { column_id: "COMPANY_NAME", string_value: "Mehta Textiles" },
@@ -138,7 +141,10 @@ test(
       campaign_id: "ig-reel-77",
       marketing_opt_in: true,
       field_data: [
-        { name: "email", values: ["igbuyer-" + randomUUID() + "@example.test"] },
+        {
+          name: "email",
+          values: ["igbuyer-" + randomUUID() + "@example.test"],
+        },
         { name: "full_name", values: ["Neha Shah"] },
       ],
     };
@@ -189,7 +195,10 @@ test(
       campaign_id: "camp-search-9",
       marketing_opt_in: false,
       user_column_data: [
-        { column_id: "EMAIL", string_value: "missed-" + randomUUID() + "@example.test" },
+        {
+          column_id: "EMAIL",
+          string_value: "missed-" + randomUUID() + "@example.test",
+        },
       ],
     };
     const rec1 = await reconcileConnector(wA, "google_ads", async () => ({
@@ -212,15 +221,19 @@ test(
     assert.equal(rec2.duplicates, 2);
 
     // 5. Revoked token pauses ONLY its connector (meta_lead_ads); google_ads stays active!
-    const revokedRec = await reconcileConnector(wA, "meta_lead_ads", async () => {
-      const err = new Error("OAuth token revoked") as Error & {
-        status?: number;
-        code?: string;
-      };
-      err.status = 401;
-      err.code = "TOKEN_REVOKED";
-      throw err;
-    });
+    const revokedRec = await reconcileConnector(
+      wA,
+      "meta_lead_ads",
+      async () => {
+        const err = new Error("OAuth token revoked") as Error & {
+          status?: number;
+          code?: string;
+        };
+        err.status = 401;
+        err.code = "TOKEN_REVOKED";
+        throw err;
+      },
+    );
     assert.equal(revokedRec.paused, true);
 
     // Meta webhook now returns 503 because its connector is paused_auth
@@ -252,6 +265,160 @@ test(
       health.body.connectors.every(
         (c: Record<string, unknown>) => !c.secretHash && !c.token,
       ),
+    );
+
+    // Simulate real provider protocols and a worker lease with two concurrent schedulers.
+    const { fetchLeads, providerSettings } =
+      await import("../apps/api/providers");
+    const { syncGroup } = await import("../apps/api/sync");
+    const [google, meta, li] = providerSettings(
+      JSON.stringify([
+        {
+          workspace: wA,
+          form: "101",
+          connector: "google_ads",
+          version: "v25",
+          customer: "123",
+          clientId: "test",
+          clientSecret: "test",
+          developerToken: "test",
+          refreshToken: "test",
+        },
+        {
+          workspace: wA,
+          form: "202",
+          connector: "meta_lead_ads",
+          version: "v24.0",
+          pageToken: "test",
+        },
+        {
+          workspace: wA,
+          form: "303",
+          connector: "linkedin_lead_sync",
+          version: "202601",
+          account: "555",
+          formVersion: "1",
+          accessToken: "test",
+          questions: { "1": "email" },
+        },
+      ]),
+    );
+    assert.throws(() => providerSettings(JSON.stringify([google, google])));
+    await postA("connectors/forms", {
+      connector: "google_ads",
+      externalFormId: "101",
+      service: "website",
+    }).expect(200);
+    const start = Date.parse("2026-12-10T09:00:00Z"),
+      end = start + 3600000;
+    const dbScope = scope(wA);
+    await dbScope.update("connector_accounts", gConn.body.id, {
+      lastCursor: null,
+    });
+    let calls = 0;
+    const send: typeof fetch = async (url, options) => {
+      assert.equal(options?.redirect, "error");
+      if (String(url) === "https://oauth2.googleapis.com/token")
+        return Response.json({ access_token: "short" });
+      assert.equal(
+        String(url),
+        "https://googleads.googleapis.com/v25/customers/123/googleAds:search",
+      );
+      calls++;
+      return Response.json({
+        results: [
+          {
+            leadFormSubmissionData: {
+              id: "new-101",
+              asset: "customers/123/assets/101",
+              submissionDateTime: "2026-12-10 09:20:00+00:00",
+              leadFormSubmissionFields: [
+                { fieldType: "EMAIL", fieldValue: "new@example.test" },
+              ],
+            },
+          },
+        ],
+      });
+    };
+    const results = await Promise.all([
+      syncGroup([google], send, end),
+      syncGroup([google], send, end),
+    ]);
+    assert.equal(calls, 1);
+    assert(results.some((r) => r && "recovered" in r && r.recovered === 1));
+    const saved = await dbScope.get("connector_accounts", gConn.body.id);
+    assert.equal(saved.lastCursor, new Date(end).toISOString());
+    const due = () =>
+      dbScope.update("connector_accounts", gConn.body.id, { nextSyncAt: null });
+    await due();
+    await syncGroup(
+      [google],
+      async () => new Response(null, { status: 429 }),
+      end + 1000,
+    );
+    const failed = await dbScope.get("connector_accounts", gConn.body.id);
+    assert.equal(failed.syncErrors, 1);
+    assert.equal(failed.lastCursor, saved.lastCursor);
+    await due();
+    const replay = await syncGroup([google], send, end + 2000);
+    assert(replay && "duplicates" in replay && replay.duplicates === 1);
+    let pages = 0;
+    const metaItems = await fetchLeads(meta, start, end, async (url) => {
+      const parsed = new URL(String(url));
+      assert.equal(parsed.origin, "https://graph.facebook.com");
+      if (pages++) {
+        assert.equal(parsed.searchParams.get("after"), "p2");
+        return Response.json({ data: [] });
+      }
+      return Response.json({
+        data: [
+          {
+            id: "55",
+            form_id: "202",
+            platform: "ig",
+            created_time: "2026-12-10T09:30:00+0000",
+            field_data: [{ name: "email", values: ["m@example.test"] }],
+          },
+        ],
+        paging: { next: "https://elsewhere.invalid", cursors: { after: "p2" } },
+      });
+    });
+    assert.equal(pages, 2);
+    assert.equal(metaItems[0].platform, "instagram");
+    assert.equal(metaItems[0].marketing_opt_in, false);
+    const liItems = await fetchLeads(li, start, end, async (url) => {
+      assert.equal(new URL(String(url)).origin, "https://api.linkedin.com");
+      return Response.json({
+        elements: [
+          {
+            id: "55",
+            submittedAt: start,
+            versionedLeadGenFormUrn:
+              "urn:li:versionedLeadGenForm:(urn:li:leadGenForm:303,1)",
+            formResponse: {
+              answers: [
+                {
+                  questionId: 1,
+                  answerDetails: {
+                    textQuestionAnswer: { answer: "li@example.test" },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    });
+    assert.equal(liItems[0].answers[0].answerValue, "li@example.test");
+    await due();
+    await syncGroup(
+      [google],
+      async () => Response.json({ error: "invalid_grant" }, { status: 400 }),
+      end + 3000,
+    );
+    assert.equal(
+      (await dbScope.get("connector_accounts", gConn.body.id)).status,
+      "paused_auth",
     );
   },
 );

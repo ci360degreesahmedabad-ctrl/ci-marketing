@@ -225,7 +225,16 @@ async function ingestAdapterLead(
       defaultRepId,
     },
     payload,
-    undefined,
+    async (s) => {
+      const current = await s.get("connector_accounts", account.id, true);
+      check(
+        current.status === "active" &&
+          current.secretHash === account.secretHash &&
+          (!account.syncLease || account.syncLease === current.syncLease),
+        "Connector changed during intake",
+        409,
+      );
+    },
     attribution,
   );
 }
@@ -236,6 +245,7 @@ export async function reconcileConnector(
   fetcher: (
     cursor: string | null,
   ) => Promise<{ items: unknown[]; nextCursor: string | null }>,
+  lease?: string,
 ) {
   const s = scope(w);
   const account = await s.first(
@@ -254,6 +264,17 @@ export async function reconcileConnector(
     };
   }
 
+  const checkCurrent = async (sc: ReturnType<typeof scope>) => {
+    const current = await sc.get("connector_accounts", account.id, true);
+    check(
+      current.status === "active" &&
+        current.version === account.version &&
+        (!lease || current.syncLease === lease),
+      "Connector changed during sync",
+      409,
+    );
+  };
+  if (lease) check(account.syncLease === lease, "Lease expired", 409);
   let batch: { items: unknown[]; nextCursor: string | null };
   try {
     batch = await fetcher(account.lastCursor || null);
@@ -267,10 +288,10 @@ export async function reconcileConnector(
     if (isAuthFailure) {
       await tx(async (db) => {
         const sc = scope(w, db);
+        await checkCurrent(sc);
         await sc.update("connector_accounts", account.id, {
           status: "paused_auth",
-          healthMessage:
-            "Token revoked — connector paused; reconnect required",
+          healthMessage: "Token revoked — connector paused; reconnect required",
           lastErrorAt: new Date(),
         });
         await sc.audit("connector.paused_auth", account.id, null);
@@ -300,10 +321,13 @@ export async function reconcileConnector(
   const nextCursor = batch.nextCursor ?? account.lastCursor ?? null;
   await tx(async (db) => {
     const sc = scope(w, db);
+    await checkCurrent(sc);
     await sc.update("connector_accounts", account.id, {
       lastCursor: nextCursor,
       lastSyncAt: new Date(),
-      healthMessage: "Healthy",
+      healthMessage: quarantined
+        ? "Quarantined submissions need review"
+        : "Healthy",
     });
     await sc.audit("connector.reconciled", account.id, null);
   });
@@ -355,11 +379,7 @@ for (const [path, connector] of [
       req.get("x-workspace-id"),
     ].filter((v) => v !== undefined && v !== null && String(v).trim() !== "");
     for (const val of supplied) {
-      check(
-        String(val) === String(account.w),
-        "Conflicting workspace ID",
-        403,
-      );
+      check(String(val) === String(account.w), "Conflicting workspace ID", 403);
     }
     const result = await ingestAdapterLead(account, connector, body);
     res.status(result.statusCode).json(result.body);
@@ -372,7 +392,7 @@ adaptersCrm.get("/connectors", async (req, res) => {
   const s = scope(req.user.w);
   const [connectors, formMaps] = await Promise.all([
     s.list(
-      "SELECT id,connector,label,status,healthMessage,lastCursor,lastSyncAt,lastErrorAt,created,version FROM connector_accounts WHERE w=? ORDER BY connector ASC",
+      "SELECT id,connector,label,status,healthMessage,lastCursor,lastSyncAt,lastErrorAt,nextSyncAt,syncErrors,created,version FROM connector_accounts WHERE w=? ORDER BY connector ASC",
     ),
     s.list(
       "SELECT id,connector,externalFormId,service,purpose,defaultRepId,active,created,version FROM connector_form_maps WHERE w=? ORDER BY created DESC",
@@ -396,7 +416,9 @@ adaptersCrm.post("/connectors", async (req, res) => {
         label: parsed.label,
         secretHash: hash(token),
         status: "active",
-        healthMessage: "Healthy",
+        healthMessage: "Awaiting verification",
+        syncLease: null,
+        nextSyncAt: null,
       });
       await s.audit("connector.reconnected", existing.id, req.user.id);
       return String(existing.id);
@@ -406,7 +428,9 @@ adaptersCrm.post("/connectors", async (req, res) => {
       label: parsed.label,
       secretHash: hash(token),
       status: "active",
-      healthMessage: "Healthy",
+      healthMessage: "Awaiting verification",
+      syncLease: null,
+      nextSyncAt: null,
       lastCursor: null,
       lastSyncAt: null,
       lastErrorAt: null,
@@ -433,6 +457,8 @@ adaptersCrm.post("/connectors/:id/pause", async (req, res) => {
     const s = scope(req.user.w, db);
     await s.update("connector_accounts", key, {
       status: mode,
+      syncLease: null,
+      nextSyncAt: null,
       healthMessage:
         mode === "paused_auth"
           ? "Token revoked — connector paused"

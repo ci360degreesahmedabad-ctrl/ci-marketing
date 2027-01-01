@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, BarChart3, CheckCircle2, Lock } from "lucide-react";
 import { api, type Page, type Row } from "./core";
@@ -6,10 +7,12 @@ import { Metrics } from "./sales";
 export function Reports({
   save,
   owner,
+  can,
 }: Page & { can: boolean; owner: boolean }) {
+  const [period, setPeriod] = useState("");
   const query = useQuery({
-    queryKey: ["reports"],
-    queryFn: () => api("reports/attribution"),
+    queryKey: ["reports", period],
+    queryFn: () => api("reports/attribution" + (period ? "?" + period : "")),
   });
   if (query.isPending) return <p className="waiting">Loading reports…</p>;
   if (query.error)
@@ -19,6 +22,7 @@ export function Reports({
         <button type="button" onClick={() => query.refetch()}>
           Retry
         </button>
+        <button onClick={() => setPeriod("")}>All dates</button>
       </div>
     );
 
@@ -30,6 +34,61 @@ export function Reports({
 
   return (
     <>
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          const periodStart = String(data.get("from")),
+            periodEnd = String(data.get("to"));
+          if (periodStart > periodEnd) {
+            alert("End date must follow start date");
+            return;
+          }
+          setPeriod(new URLSearchParams({ periodStart, periodEnd }).toString());
+        }}
+      >
+        <label>
+          From (UTC)
+          <input
+            type="date"
+            name="from"
+            required
+            defaultValue={new URLSearchParams(period).get("periodStart") || ""}
+          />
+        </label>
+        <label>
+          Through (UTC)
+          <input
+            type="date"
+            name="to"
+            required
+            defaultValue={new URLSearchParams(period).get("periodEnd") || ""}
+          />
+        </label>
+        <button>Apply dates</button>
+        <button type="reset" onClick={() => setPeriod("")}>
+          All dates
+        </button>
+        {can && period && (
+          <button
+            type="button"
+            onClick={() =>
+              save(
+                "reports/snapshots",
+                Object.fromEntries(new URLSearchParams(period)),
+              )
+            }
+          >
+            Freeze applied period
+          </button>
+        )}
+      </form>
+      <p>
+        {period
+          ? r.periodStart + " through " + r.periodEnd + " UTC"
+          : "All dates"}
+      </p>
       <Metrics
         items={[
           ["Source events", totals.sourceEvents ?? 0],
@@ -42,7 +101,8 @@ export function Reports({
       <div className="split">
         <section>
           <h2>
-            <BarChart3 /> Attribution breakdown ({r.attributionRule || "first_touch"})
+            <BarChart3 /> Attribution breakdown (
+            {r.attributionRule || "first_touch"})
           </h2>
           <p>
             <small>
@@ -64,9 +124,18 @@ export function Reports({
             <p>
               <small>
                 Invoices: {totals.invoicesCount ?? 0} (
-                {Number(totals.invoicesTotal || 0).toLocaleString()}) ·
-                Receipts: {totals.receiptsCount ?? 0} (
-                {Number(totals.receiptsTotal || 0).toLocaleString()})
+                {totals.invoicesTotal === null
+                  ? "several currencies"
+                  : (totals.invoiceCurrency || "") +
+                    " " +
+                    Number(totals.invoicesTotal).toLocaleString()}
+                ) · Receipts: {totals.receiptsCount ?? 0} (
+                {totals.receiptsTotal === null
+                  ? "several currencies"
+                  : (totals.receiptCurrency || "") +
+                    " " +
+                    Number(totals.receiptsTotal).toLocaleString()}
+                )
               </small>
             </p>
           )}

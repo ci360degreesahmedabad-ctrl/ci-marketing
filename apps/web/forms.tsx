@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { actions, day, stages } from "../../packages/shared/index";
-import { Field, Form, useDetail, Waiting, type Page, type Row } from "./core";
+import {
+  api,
+  Field,
+  Form,
+  useDetail,
+  Waiting,
+  type Page,
+  type Row,
+} from "./core";
 import { Badge } from "./sales";
 import { Profile } from "./leads";
 type Props = Page & { item: Row; kind: string };
@@ -143,6 +151,44 @@ function Editor({ item: c, data, save, open }: Props) {
         {c.sender} → {c.recipient || "Recipient unavailable"} · {c.sent} of 3
         sent
       </p>
+      {owner && c.recipient && (
+        <details>
+          <summary>Marketing permission for {c.channel}</summary>
+          <p>
+            Record an existing, explicit opt-in only. Enter a reference to the
+            evidence, without personal details.
+          </p>
+          <Form
+            onSave={(b) =>
+              save("contacts/" + c.contactId + "/marketing-consent", {
+                channel: c.channel,
+                recipient: c.recipient,
+                status: b.status,
+                evidenceRef: b.evidenceRef,
+              })
+            }
+          >
+            <label>
+              Decision
+              <select name="status" required defaultValue="">
+                <option value="">Choose a decision</option>
+                <option value="granted">Documented opt-in</option>
+                <option value="withdrawn">Withdraw permission</option>
+              </select>
+            </label>
+            <label>
+              Evidence reference
+              <input
+                name="evidenceRef"
+                minLength={6}
+                maxLength={180}
+                required
+              />
+            </label>
+            <button>Record permission</button>
+          </Form>
+        </details>
+      )}
       <Form
         onSave={(b) =>
           save(path + "edit", {
@@ -216,22 +262,34 @@ function Editor({ item: c, data, save, open }: Props) {
           ) : (
             <div className="row">
               <button
-                onClick={() => navigator.clipboard.writeText(current.body)}
+                onClick={() =>
+                  api(path + "preflight", {}, data.user.csrf)
+                    .then(() => navigator.clipboard.writeText(current.body))
+                    .catch((e) => alert(e.message))
+                }
               >
                 Copy
               </button>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                className="btn"
-                href={
-                  c.channel === "email"
-                    ? outlook(c.recipient, current.body, current.subject)
-                    : c.recipient
+              <button
+                onClick={() =>
+                  api(path + "preflight", {}, data.user.csrf)
+                    .then(() =>
+                      window.open(
+                        c.channel === "email"
+                          ? outlook(c.recipient, current.body, current.subject)
+                          : c.channel === "whatsapp"
+                            ? "https://wa.me/" +
+                              String(c.recipient).replace(/\D/g, "")
+                            : c.recipient,
+                        "_blank",
+                        "noopener,noreferrer",
+                      ),
+                    )
+                    .catch((e) => alert(e.message))
                 }
               >
                 Open {c.channel} ↗
-              </a>
+              </button>
               <button
                 onClick={() => {
                   if (confirm("Did you personally send this exact step?"))
