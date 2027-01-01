@@ -162,7 +162,10 @@ export const formIdSchema = z
   .trim()
   .min(1)
   .max(100)
-  .regex(/^[a-zA-Z0-9._-]+$/, "Use letters, numbers, dots, hyphens or underscores");
+  .regex(
+    /^[a-zA-Z0-9._-]+$/,
+    "Use letters, numbers, dots, hyphens or underscores",
+  );
 export const intakeBinding = z.object({
   formId: formIdSchema,
   label: name,
@@ -379,35 +382,67 @@ const briefTemplates: Record<
   { deliverables: string[]; approvalGates: string[] }
 > = {
   design: {
-    deliverables: ["Brand moodboard", "Design system kit", "Final print/digital assets"],
+    deliverables: [
+      "Brand moodboard",
+      "Design system kit",
+      "Final print/digital assets",
+    ],
     approvalGates: ["Concept sign-off", "Final asset publication approval"],
   },
   web: {
-    deliverables: ["Information architecture", "Responsive UI build", "QA & staging deployment"],
+    deliverables: [
+      "Information architecture",
+      "Responsive UI build",
+      "QA & staging deployment",
+    ],
     approvalGates: ["Staging sign-off", "Production launch approval"],
   },
   advertising: {
-    deliverables: ["Channel media plan", "Ad creative set", "Conversion tracking setup"],
+    deliverables: [
+      "Channel media plan",
+      "Ad creative set",
+      "Conversion tracking setup",
+    ],
     approvalGates: ["Creative approval", "Ad spend budget approval"],
   },
   seo: {
-    deliverables: ["Technical audit", "Keyword & content plan", "On-page optimization"],
+    deliverables: [
+      "Technical audit",
+      "Keyword & content plan",
+      "On-page optimization",
+    ],
     approvalGates: ["Content publication approval"],
   },
   social: {
-    deliverables: ["Content calendar", "Creative posts & reels", "Community moderation guide"],
+    deliverables: [
+      "Content calendar",
+      "Creative posts & reels",
+      "Community moderation guide",
+    ],
     approvalGates: ["Calendar & post publication approval"],
   },
   video: {
-    deliverables: ["Script & storyboard", "Production cut", "Final graded exports"],
+    deliverables: [
+      "Script & storyboard",
+      "Production cut",
+      "Final graded exports",
+    ],
     approvalGates: ["Script approval", "Final cut publication approval"],
   },
   print: {
-    deliverables: ["Print-ready layouts", "CMYK preflight proofs", "Vendor spec sheet"],
+    deliverables: [
+      "Print-ready layouts",
+      "CMYK preflight proofs",
+      "Vendor spec sheet",
+    ],
     approvalGates: ["Print proof & spend approval"],
   },
   retention: {
-    deliverables: ["Lifecycle journey map", "Approved email/WhatsApp templates", "KPI review cadence"],
+    deliverables: [
+      "Lifecycle journey map",
+      "Approved email/WhatsApp templates",
+      "KPI review cadence",
+    ],
     approvalGates: ["Template & audience permission approval"],
   },
 };
@@ -433,7 +468,18 @@ export const reportSnapshotSchema = z.object({
 });
 export const paymentReceiptSchema = z.object({
   receiptKey: z.string().trim().min(1).max(160),
-  amount: z.coerce.number().positive().max(999999999999),
+  amount: z
+    .union([z.string(), z.number()])
+    .transform(String)
+    .pipe(
+      z
+        .string()
+        .regex(/^(0|[1-9]\d{0,11})(\.\d{1,2})?$/)
+        .refine(
+          (v) => Number(v) > 0,
+          "Use a positive amount in major currency units",
+        ),
+    ),
   currency: z
     .string()
     .trim()
@@ -536,7 +582,8 @@ export const channelCatalog = [
     requiredPermission:
       "Use tagged website UTM landing pages (POST /intake/website-tagged) — direct API unavailable",
     revocationBehavior: "N/A until enabled",
-    manualFallback: "POST /intake/website-tagged or POST /api/v1/enquiries/import",
+    manualFallback:
+      "POST /intake/website-tagged or POST /api/v1/enquiries/import",
   },
   {
     id: "opt_in_chat",

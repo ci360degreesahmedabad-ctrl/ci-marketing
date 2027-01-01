@@ -3,6 +3,19 @@ import { escalateOverdueEnquiries, processIntakeOutbox } from "./intake";
 import { work } from "./leads";
 import { writeFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
+import { syncDue } from "./sync";
+
+async function pollAdvertising() {
+  while (true) {
+    try {
+      await syncDue();
+    } catch {
+      console.error("Check advertising connector configuration");
+    }
+    await wait(15000);
+  }
+}
+void pollAdvertising();
 while (true) {
   try {
     await writeFile("/tmp/astra-worker", String(Date.now())).catch(() => {});

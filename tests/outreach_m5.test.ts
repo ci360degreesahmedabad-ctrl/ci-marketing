@@ -54,7 +54,8 @@ test(
           role: "Director",
           email: `${tag}-${randomUUID()}@example.test`,
           phone: "+9198" + Math.floor(10000000 + Math.random() * 89999999),
-          linkedin: "https://www.linkedin.com/in/m5-" + randomUUID().slice(0, 8),
+          linkedin:
+            "https://www.linkedin.com/in/m5-" + randomUUID().slice(0, 8),
         }).expect(200)
       ).body.id as string;
 
@@ -73,6 +74,28 @@ test(
     }).expect(200);
     const waId = waDraft.body.id as string;
 
+    const consent = async (
+      id: string,
+      channel: "email" | "whatsapp",
+      status = "granted",
+    ) => {
+      const c = await sA.get("contacts", id);
+      await reqA("post", "contacts/" + id + "/marketing-consent", {
+        channel,
+        status,
+        recipient: channel === "email" ? c.email : c.phone,
+        evidenceRef: "fixture-2026",
+      }).expect(200);
+    };
+    await reqA("post", "campaigns/" + waId + "/approve", { version: 1 }).expect(
+      409,
+    );
+    await consent(c1, "email");
+    await reqA("post", "campaigns/" + waId + "/approve", { version: 1 }).expect(
+      409,
+    );
+    await consent(c1, "whatsapp");
+    await consent(c4, "email");
     // Approve v1 -> Edit invalidates approval and creates v2 -> Re-approve v2
     await reqA("post", `campaigns/${waId}/approve`, { version: 1 }).expect(200);
     const steps = await sA.list(
@@ -202,9 +225,38 @@ test(
         cta: "Call?",
       }).expect(200)
     ).body.ids;
-    await reqA("post", `campaigns/${cCamp}/approve`, { version: 1 }).expect(200);
+    await reqA("post", `campaigns/${cCamp}/approve`, { version: 1 }).expect(
+      200,
+    );
     await reqA("post", `campaigns/${cCamp}/stop`, { version: 2 }).expect(200);
     assert.equal((await sA.get("campaigns", cCamp)).status, "stopped");
+
+    // Re-check a previously approved step, even if a stale scheduler requeues it.
+    const later = (
+      await reqA("post", "campaigns/generate", {
+        contactId: c4,
+        offer: "pilot",
+        tone: "Warm",
+        sender: "Alex",
+        cta: "Call?",
+      }).expect(200)
+    ).body.ids[0];
+    await reqA("post", "campaigns/" + later + "/approve", {
+      version: 1,
+    }).expect(200);
+    await consent(c4, "email", "withdrawn");
+    assert.equal((await sA.get("campaigns", later)).status, "stopped");
+    await sA.exec(
+      "UPDATE campaigns SET status='scheduled',nextAt='2020-01-01' WHERE w=? AND id=?",
+      [later],
+    );
+    let sends = 0;
+    await dispatch(wA, bizTime, async () => {
+      sends++;
+      return { state: "sent", receipt: "unexpected" };
+    });
+    assert.equal(sends, 0);
+    assert.equal((await sA.get("campaigns", later)).status, "stopped");
 
     // 7. Calendar booking, idempotent bookingId, reschedule, and cancel
     const bookingId = "cal-evt-" + randomUUID();
@@ -241,6 +293,9 @@ test(
     await reqA("post", `appointments/${appt1.body.id}/cancel`, {
       version: 2,
     }).expect(200);
-    assert.equal((await sA.get("appointments", appt1.body.id)).status, "cancelled");
+    assert.equal(
+      (await sA.get("appointments", appt1.body.id)).status,
+      "cancelled",
+    );
   },
 );

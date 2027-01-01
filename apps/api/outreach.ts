@@ -245,6 +245,64 @@ async function clear(s: Scope, c: Row) {
     409,
   );
 }
+function marketingDigest(value: string, channel: string) {
+  const key = value.trim().toLowerCase();
+  return hash(channel === "linkedin" ? key.replace(/[?#].*|\/$/g, "") : key);
+}
+async function requireConsent(s: Scope, c: Row, a: Row) {
+  await clear(s, c);
+  const decision = await s.first(
+    "SELECT status,evidence FROM consent_history WHERE w=? AND subjectDigest=? AND channel=? AND purpose='marketing' ORDER BY decisionNo DESC LIMIT 1",
+    [marketingDigest(a.recipient, a.channel), a.channel],
+  );
+  check(
+    decision?.status === "granted" && decision.evidence,
+    "Documented marketing consent required for this recipient and channel",
+    409,
+  );
+}
+write("/contacts/:id/marketing-consent", async (s, u, b, k) => {
+  owner(u);
+  const input = z
+    .object({
+      channel: z.enum(["email", "linkedin", "whatsapp"]),
+      recipient: z.string().trim().min(1).max(512),
+      status: z.enum(["granted", "withdrawn"]),
+      evidenceRef: z.string().trim().min(6).max(180),
+    })
+    .parse(b);
+  const contact = await s.get("contacts", k, true);
+  check(
+    contactRecipient(contact, input.channel) === input.recipient,
+    "Recipient changed",
+    409,
+  );
+  const digest = marketingDigest(input.recipient, input.channel);
+  if (input.status === "granted") await clear(s, contact);
+  await s.add("consent_history", {
+    subjectDigest: digest,
+    contactId: k,
+    enquiryId: null,
+    channel: input.channel,
+    purpose: "marketing",
+    status: input.status,
+    source: "owner_attestation",
+    evidence: JSON.stringify({
+      reference: input.evidenceRef,
+      recordedBy: u.id,
+    }),
+  });
+  if (input.status === "withdrawn") {
+    await s.exec(
+      "UPDATE campaigns SET status='stopped',version=version+1,nextAt=NULL WHERE w=? AND channel=? AND recipient=? AND status IN ('manual','scheduled')",
+      [input.channel, input.recipient],
+    );
+    await s.exec(
+      "UPDATE intake_outbox o JOIN consent_history h ON h.w=o.w AND h.enquiryId=o.enquiryId SET o.status='cancelled',o.leaseUntil=NULL WHERE o.w=? AND h.subjectDigest=? AND h.channel=? AND o.promotional=1 AND o.status IN ('queued','processing')",
+      [digest, input.channel],
+    );
+  }
+});
 function enabled(channel: string) {
   return (
     !demo &&
@@ -302,7 +360,7 @@ write("/campaigns/:id/approve", async (s, u, b, k) => {
     "Verified recipient required",
     409,
   );
-  await clear(s, c);
+  await requireConsent(s, c, a);
   if (enabled(a.channel) && a.channel === "email")
     check(
       a.sender === process.env.VERIFIED_SENDER,
@@ -346,7 +404,7 @@ async function validate(s: Scope, a: Row) {
     "Invalid recipient",
     409,
   );
-  await clear(s, c);
+  await requireConsent(s, c, a);
   const approval = await s.first(
     "SELECT * FROM approvals WHERE w=? AND campaignId=? AND contentVersion=? AND recipient=?",
     [a.id, a.version, a.recipient],
@@ -371,6 +429,16 @@ async function confirmed(s: Scope, a: Row, receipt: string, at: Date) {
     ],
   );
 }
+write("/campaigns/:id/preflight", async (s, u, _b, k) => {
+  owner(u);
+  const a = await s.get("campaigns", k, true);
+  check(
+    !demo && a.status === "manual" && a.nextAt <= new Date(),
+    "Manual step is unavailable",
+    409,
+  );
+  await validate(s, a);
+});
 write("/campaigns/:id/confirm", async (s, u, b, k) => {
   owner(u);
   check(!demo, "Delivery confirmation is disabled for demo data", 403);
@@ -582,7 +650,15 @@ export async function dispatch(
       await s.update("attempts", payload.attemptId, { state: "cancelled" });
       return { claimed: false };
     }
-    await validate(s, a);
+    try {
+      await validate(s, a);
+    } catch (error) {
+      if (!(error instanceof Problem)) throw error;
+      await s.update("attempts", payload.attemptId, { state: "cancelled" });
+      await s.update("campaigns", a.id, { status: "stopped", nextAt: null });
+      await s.audit("campaign.autoStop", a.id);
+      return { claimed: false };
+    }
     const result = await adapter(payload).catch(() => ({
       state: "uncertain" as const,
       receipt: undefined,

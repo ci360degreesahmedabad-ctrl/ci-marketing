@@ -20,7 +20,7 @@ import {
   type Row,
   type Scope,
 } from "./db";
-import { editor, owner } from "./auth";
+import { editor, owner, workspaceLock } from "./auth";
 
 const CONNECTOR = "first_party_form";
 const version = z.coerce.number().int().min(1);
@@ -120,6 +120,7 @@ export async function ingestFirstPartyEnquiry(
 
   return tx(async (db) => {
     const s = scope(w, db);
+    await workspaceLock(db, w);
     const eventRowId = id();
     let duplicate = false;
     try {
@@ -229,7 +230,8 @@ export async function ingestFirstPartyEnquiry(
       : null;
 
     if (suppressed) {
-      const declinedReason = "Subject is suppressed or previously withdrew consent";
+      const declinedReason =
+        "Subject is suppressed or previously withdrew consent";
       const consentEvidence = JSON.stringify({
         connector,
         formId: parsed.formId,
@@ -322,7 +324,8 @@ export async function ingestFirstPartyEnquiry(
     if (binding.defaultRepId) {
       const preferred = repLoads.find(
         (r) =>
-          r.id === binding.defaultRepId && Number(r.openCount) < rule.repCapacity,
+          r.id === binding.defaultRepId &&
+          Number(r.openCount) < rule.repCapacity,
       );
       if (preferred) repId = String(preferred.id);
     }
@@ -380,11 +383,10 @@ export async function ingestFirstPartyEnquiry(
       utmCampaign: attribution?.utmCampaign || null,
     });
 
-    await db.execute("UPDATE intake_events SET enquiryId=? WHERE w=? AND id=?", [
-      enquiryId,
-      w,
-      eventRowId,
-    ]);
+    await db.execute(
+      "UPDATE intake_events SET enquiryId=? WHERE w=? AND id=?",
+      [enquiryId, w, eventRowId],
+    );
 
     // Record channel & purpose consent ledger
     if (digest) {
@@ -603,7 +605,9 @@ intakeMachine.post("/intake/forms", async (req, res) => {
   );
   check(binding, "Invalid intake credentials", 401);
 
-  const body = (req.body && typeof req.body === "object" ? req.body : {}) as Row;
+  const body = (
+    req.body && typeof req.body === "object" ? req.body : {}
+  ) as Row;
   const supplied = [
     body.workspaceId,
     body.workspace,
@@ -778,6 +782,7 @@ intakeCrm.post("/enquiries/:id/withdraw", async (req, res) => {
   const key = z.uuid().parse(req.params.id);
   const ver = version.parse(req.body?.version);
   await tx(async (db) => {
+    await workspaceLock(db, req.user.w);
     const s = scope(req.user.w, db);
     const existing = await s.get("enquiries", key, true);
     const evidence = JSON.parse(existing.consentEvidence || "{}");
@@ -836,7 +841,8 @@ intakeCrm.post("/enquiries/:id/withdraw", async (req, res) => {
     await s.add("enquiry_history", {
       enquiryId: key,
       eventType: "withdrawn",
-      detail: "Consent withdrawn; suppression recorded and pending outbox actions cancelled.",
+      detail:
+        "Consent withdrawn; suppression recorded and pending outbox actions cancelled.",
       actorId: req.user.id,
     });
     await s.audit("enquiries.withdraw", key, req.user.id);
@@ -853,7 +859,10 @@ intakeCrm.post("/routing-rules", async (req, res) => {
   const parsed = routingRuleSchema.parse(req.body);
   await tx(async (db) => {
     const s = scope(req.user.w, db);
-    const existing = await s.first("SELECT id FROM routing_rules WHERE w=?", []);
+    const existing = await s.first(
+      "SELECT id FROM routing_rules WHERE w=?",
+      [],
+    );
     if (existing) {
       await s.update("routing_rules", existing.id, parsed);
     } else {
@@ -876,6 +885,7 @@ intakeCrm.post("/suppressions", async (req, res) => {
     .parse(req.body);
   const digest = subjectDigest(body.email, body.phone);
   await tx(async (db) => {
+    await workspaceLock(db, req.user.w);
     const s = scope(req.user.w, db);
     await s.exec(
       "INSERT IGNORE INTO suppressions(w,id,identityHash) VALUES(?,UUID(),?)",

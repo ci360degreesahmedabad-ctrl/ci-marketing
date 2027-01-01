@@ -68,6 +68,10 @@ services:
   worker:
     <<: *app
     command: ["npm", "run", "worker"]
+    environment:
+      <<: *settings
+      AD_SYNC_ENABLED: ${AD_SYNC_ENABLED:-false}
+      AD_CONNECTIONS: ${AD_CONNECTIONS:-[]}
     restart: unless-stopped
     depends_on:
       api:

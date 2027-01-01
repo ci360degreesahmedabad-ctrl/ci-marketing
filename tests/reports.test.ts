@@ -48,7 +48,11 @@ test(
     await memberAgent
       .post("/api/v1/auth/login")
       .set("x-astra", "1")
-      .send({ email: memberEmail, password: memberPass, invite: inv.body.token })
+      .send({
+        email: memberEmail,
+        password: memberPass,
+        invite: inv.body.token,
+      })
       .expect(200);
 
     // Client B (completely isolated tenant)
@@ -128,9 +132,52 @@ test(
       currency: "INR",
       receivedAt: "2026-12-14T10:00:00Z",
     };
-    await postA(`invoices/${acc.body.invoiceId}/receipts`, receiptPayload).expect(
-      200,
+    const path = "invoices/" + acc.body.invoiceId;
+    const receipt = (r: object) => postA(path + "/receipts", r);
+    await receipt(receiptPayload).expect(409);
+    await postA(path + "/approve-billing", {}).expect(200);
+    await receipt({ ...receiptPayload, currency: "USD" }).expect(422);
+    await receipt({ ...receiptPayload, amount: 1.001 }).expect(422);
+    const partial = { ...receiptPayload, receiptKey: "partial", amount: 1 };
+    const first = await Promise.all([
+      receipt(partial).expect(200),
+      receipt(partial).expect(200),
+    ]);
+    assert.equal(first.filter((r) => r.body.duplicate).length, 1);
+    assert.equal(
+      (await agentA.get("/api/v1/delivery")).body.invoices[0].status,
+      "partially_paid",
     );
+    await receipt({ ...partial, amount: 2 }).expect(409);
+    await receipt(receiptPayload).expect(409);
+    receiptPayload.amount = 119999;
+    const final = await receipt(receiptPayload).expect(200);
+    assert.equal(final.body.status, "paid");
+    await receipt({ ...partial, receiptKey: "extra" }).expect(409);
+    const emptyPeriod = { periodStart: "2020-01-01", periodEnd: "2020-01-31" };
+    const empty = await postA("reports/snapshots", emptyPeriod).expect(200);
+    const past = (
+      await agentA.get("/api/v1/reports/snapshots/" + empty.body.id).expect(200)
+    ).body.summary;
+    for (const value of Object.values(past.totals))
+      assert.ok(value === null || value === 0);
+    assert.deepEqual(past.bySource, []);
+    assert.deepEqual(past.missingData, []);
+    const emptyExport = await agentA
+      .get("/api/v1/reports/export")
+      .query(emptyPeriod)
+      .expect(200);
+    assert.deepEqual(emptyExport.body.receipts, []);
+    const day = await agentA
+      .get(
+        "/api/v1/reports/attribution?periodStart=2026-12-14&periodEnd=2026-12-14",
+      )
+      .expect(200);
+    assert.equal(day.body.totals.receiptsTotal, 120000);
+    assert.equal(day.body.totals.signedDeals, 0);
+    await agentA
+      .get("/api/v1/reports/attribution?periodStart=2026-12-14")
+      .expect(422);
 
     // 1. Reconciled attribution report for Client A
     const repBefore = await agentA
