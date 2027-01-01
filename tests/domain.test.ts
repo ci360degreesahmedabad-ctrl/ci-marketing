@@ -209,6 +209,23 @@ test("default brand, CRM stages, package compatibility and n8n templates", () =>
       ]);
     }
   }
+  const sbWf = JSON.parse(readFileSync("n8n/sellbird-feed.json", "utf8"));
+  assert.equal(sbWf.active, false);
+  assert.equal(sbWf.settings.saveDataSuccessExecution, "none");
+  assert.equal(sbWf.settings.saveDataErrorExecution, "none");
+  const sbWebhook = sbWf.nodes.find((n: { id: string }) => n.id === "webhook");
+  assert.equal(sbWebhook.webhookId, "ci360-sellbird-feed-webhook");
+  assert.equal(sbWebhook.parameters.path, "ci360-sellbird-feed");
+  const sbSign = sbWf.nodes.find((n: { id: string }) => n.id === "sign");
+  assert.equal(sbSign.parameters.action, "hmac");
+  assert.equal(sbSign.parameters.type, "SHA256");
+  assert.equal(sbSign.parameters.secret, "CONFIGURE_SELLBIRD_WEBHOOK_SECRET");
+  const sbSend = sbWf.nodes.find((n: { id: string }) => n.id === "send");
+  assert.equal(
+    sbSend.parameters.url,
+    "http://api:4180/intake/sellbird/CONFIGURE_WORKSPACE_ID",
+  );
+  assert.equal(sbSend.retryOnFail, false);
 });
 test("business-hours SLA deadline respects time zone and weekends", () => {
   const ist = {

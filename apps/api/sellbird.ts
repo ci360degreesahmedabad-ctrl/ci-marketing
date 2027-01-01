@@ -414,6 +414,9 @@ sellbirdCrm.get("/sellbird/dashboard", async (req, res) => {
       },
       webhookPath: `/intake/sellbird/${w}`,
       webhookConfigured: Boolean(process.env.SELLBIRD_WEBHOOK_SECRET),
+      n8nFeedReady: Boolean(
+        (process.env.N8N_INTERNAL_URL || process.env.N8N_URL || "").trim(),
+      ),
     };
   });
   res.json(result);
@@ -541,4 +544,68 @@ sellbirdCrm.post("/sellbird/feed/simulate", async (req, res) => {
     req.user.id,
   );
   res.status(201).json(result);
+});
+
+sellbirdCrm.post("/sellbird/feed/trigger-n8n", async (req, res) => {
+  editor(req.user);
+  const b = sellbirdSimulateSchema.parse(req.body || {});
+  const base = (
+    process.env.N8N_INTERNAL_URL ||
+    process.env.N8N_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  check(base, "N8N_URL is not configured on this server", 503);
+  const parsedUrl = new URL(base);
+  check(
+    ["http:", "https:"].includes(parsedUrl.protocol) &&
+      !parsedUrl.username &&
+      !parsedUrl.password,
+    "Invalid N8N_URL configuration",
+    503,
+  );
+  const webhookUrl = `${parsedUrl.origin}/webhook/ci360-sellbird-feed`;
+  const company = b.companyName || "Ahmedabad Industrial Manufacturing Co.";
+  const slug =
+    company
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 32) || "company";
+  const payload = {
+    type: b.type,
+    company,
+    name: b.personName || "Operations Desk (n8n)",
+    email: b.personEmail || `intake@${slug}.example.test`,
+    signal: b.note || "Triggered from CI360Degrees Dashboard via n8n",
+  };
+  let upstream: Response;
+  try {
+    upstream = await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw new Problem(
+      502,
+      "Could not reach local n8n webhook. Make sure n8n is running and the sellbird feed workflow is published.",
+    );
+  }
+  const text = await upstream.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = { raw: text.slice(0, 200) };
+  }
+  check(
+    upstream.ok,
+    `n8n returned HTTP ${upstream.status}. Ensure the sellbird feed workflow is published.`,
+    502,
+  );
+  res.status(201).json({ ok: true, via: "n8n", result: parsed });
 });

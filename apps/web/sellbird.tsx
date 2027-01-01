@@ -49,6 +49,7 @@ type SellbirdDashboardData = {
   };
   webhookPath: string;
   webhookConfigured: boolean;
+  n8nFeedReady?: boolean;
 };
 
 export function SellbirdPanel({
@@ -99,6 +100,30 @@ export function SellbirdPanel({
     setEditBody(sk.body);
     setEditActive(sk.active);
     setStatusMsg("");
+  }
+
+  function triggerViaN8n() {
+    setStatusMsg("");
+    save(
+      "sellbird/feed/trigger-n8n",
+      {
+        type: eventType,
+        ...(simCompany.trim() ? { companyName: simCompany.trim() } : {}),
+        ...(simNote.trim() ? { note: simNote.trim() } : {}),
+      },
+      "POST",
+      (res: Row) => {
+        const inner = (res.result || {}) as Row;
+        setSimCompany("");
+        setSimNote("");
+        setStatusMsg(
+          inner.summary
+            ? `Triggered via n8n: ${String(inner.summary)}`
+            : `Triggered ${eventType} via n8n workflow.`,
+        );
+        refresh();
+      },
+    );
   }
 
   function simulateEvent() {
@@ -253,6 +278,11 @@ export function SellbirdPanel({
                 <button type="button" onClick={simulateEvent}>
                   Feed test event
                 </button>
+                {d.n8nFeedReady && (
+                  <button type="button" onClick={triggerViaN8n}>
+                    Run n8n workflow
+                  </button>
+                )}
               </div>
             )}
 
