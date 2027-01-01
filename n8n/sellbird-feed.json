@@ -1,0 +1,161 @@
+{
+  "name": "CI360Degrees Marketing Automation sellbird feed",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "nodes": [
+    {
+      "id": "manual",
+      "name": "Run Manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -120
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "webhook",
+      "name": "Receive Lead Feed",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "ci360-sellbird-feed-webhook",
+      "position": [
+        0,
+        80
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ci360-sellbird-feed",
+        "responseMode": "lastNode"
+      }
+    },
+    {
+      "id": "normalize",
+      "name": "Normalize & Prepare Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const raw = $input.first()?.json || {};\nconst src = raw.body && typeof raw.body === 'object' ? raw.body : raw;\nconst ts = Math.floor(Date.now() / 1000);\nconst deliveryId = String(src.deliveryId || src.id || ('n8n_sb_' + ts + '_' + Math.random().toString(36).slice(2, 8)));\nconst eventType = ['lead.created', 'reply.received', 'meeting.booked', 'stage.changed', 'test.ping'].includes(src.type)\n  ? src.type\n  : 'lead.created';\nconst person = src.person || {\n  email: src.email || 'inquiry-test@ahmedabad-mfg.example.test',\n  name: src.name || 'Operations Lead (Test)',\n  company: src.company || 'Ahmedabad Industrial Manufacturing Co.',\n  stage: src.stage || 'Prospect',\n  source: src.source || 'n8n_sellbird_feed',\n};\nconst data = src.data && typeof src.data === 'object' ? src.data : {\n  person,\n  ...(eventType === 'lead.created' ? { found_via: src.signal || src.found_via || 'Verified public company website' } : {}),\n  ...(eventType === 'reply.received' ? { intent: src.intent || 'interested', text: src.text || 'Interested in discussing website and lead automation.', needs_you: true } : {}),\n  ...(eventType === 'meeting.booked' ? { meeting: { starts_at: src.starts_at || new Date(Date.now() + 86400000).toISOString(), title: src.title || 'Discovery Call' }, emails_cancelled: 0 } : {}),\n  ...(eventType === 'stage.changed' ? { from: src.from || 'Prospect', to: src.to || 'Approach', reason: src.reason || 'Updated via n8n feed' } : {}),\n  ...(eventType === 'test.ping' ? { message: src.message || 'n8n Sellbird feed ping' } : {}),\n};\nconst event = {\n  id: deliveryId,\n  type: eventType,\n  created_at: src.created_at || new Date().toISOString(),\n  api_version: '2026-11-22',\n  data,\n};\nconst rawBody = JSON.stringify(event);\nreturn [{ json: { deliveryId, ts, rawBody, signingInput: ts + '.' + rawBody } }];"
+      }
+    },
+    {
+      "id": "sign",
+      "name": "Sign HMAC-SHA256",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "encoding": "hex",
+        "dataPropertyName": "signatureHex",
+        "value": "={{ $json.signingInput }}",
+        "secret": "CONFIGURE_SELLBIRD_WEBHOOK_SECRET"
+      }
+    },
+    {
+      "id": "send",
+      "name": "Send to CI360Degrees Dashboard",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:4180/intake/sellbird/CONFIGURE_WORKSPACE_ID",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Sellbird-Delivery",
+              "value": "={{ $json.deliveryId }}"
+            },
+            {
+              "name": "Sellbird-Signature",
+              "value": "={{ 't=' + $json.ts + ',v1=' + $json.signatureHex }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": false
+    }
+  ],
+  "connections": {
+    "Run Manually": {
+      "main": [
+        [
+          {
+            "node": "Normalize & Prepare Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive Lead Feed": {
+      "main": [
+        [
+          {
+            "node": "Normalize & Prepare Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & Prepare Event": {
+      "main": [
+        [
+          {
+            "node": "Sign HMAC-SHA256",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign HMAC-SHA256": {
+      "main": [
+        [
+          {
+            "node": "Send to CI360Degrees Dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
