@@ -9,7 +9,7 @@ import {
   type Page,
   type Row,
 } from "./core";
-import { Badge } from "./sales";
+import { Badge, n8nStatus } from "./sales";
 import { Profile } from "./leads";
 type Props = Page & { item: Row; kind: string };
 const outlook = (to: string, body: string, subject = "") =>
@@ -591,11 +591,12 @@ export function Forms(props: Props) {
                 Export workspace CRM data
               </a>
               <h3>Integrations</h3>
-              {["ai", "email", "linkedin"].map((k) => (
+              {["ai", "email", "linkedin", "whatsapp"].map((k) => (
                 <p key={k}>
                   {k} · {data.integrations[k] ? "Enabled" : "Offline"}
                 </p>
               ))}
+              <p>n8n · {n8nStatus(data.integrations.n8n)}</p>
             </>
           )}
         </>

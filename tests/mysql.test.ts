@@ -17,7 +17,7 @@ test(
       await import("../apps/api/db");
     const { tick, work } = await import("../apps/api/leads");
     const { register } = await import("../apps/api/auth");
-    const { dispatch, receive } = await import("../apps/api/outreach");
+    const { dispatch } = await import("../apps/api/outreach");
     const { seed } = await import("../database/seed");
     t.after(() => pool.end());
     await seed();
@@ -142,14 +142,83 @@ test(
       [],
     );
     await agent.get(urlBase + "activities?companyId=x").expect(422);
-    const token = randomUUID();
-    process.env.MACHINE_KEYS = JSON.stringify([
+    const token = randomUUID(),
+      eventToken = randomUUID(),
+      deliveryToken = randomUUID();
+    const keys = [
       { workspace: w, scope: "search", digest: hash(token) },
+      { workspace: w, scope: "events", digest: hash(eventToken) },
+      { workspace: w, scope: "delivery", digest: hash(deliveryToken) },
+    ];
+    const machine = (path: string, secret: string, body = {}) =>
+      request(app)
+        .post(path)
+        .set("Authorization", "Bearer " + secret)
+        .send(body);
+    const integrations = async () =>
+      (await agent.get(urlBase + "integrations").expect(200)).body.n8n;
+    process.env.N8N_URL = "https://user:secret@example.test/?api_key=unsafe";
+    process.env.N8N_INTERNAL_URL = "";
+    process.env.N8N_WORKSPACE_PATHS = "false";
+    process.env.MACHINE_KEYS = JSON.stringify([
+      ...keys,
+      { ...keys[0], workspace: other.id },
     ]);
-    await request(app)
-      .post("/outreach/tick")
-      .set("Authorization", "Bearer " + token)
-      .expect(401);
+    await machine("/automation/tick", token).expect(503);
+    const invalid = await integrations();
+    assert.equal(invalid.invalid, true);
+    assert.equal(invalid.url, "");
+    assert.deepEqual(invalid.scopes, []);
+    process.env.N8N_URL = "https://editor.example.test/";
+    // Exercise readiness against a local stub, never a configured n8n instance.
+    const { createServer } = await import("node:http");
+    const stub = createServer((req, res) => {
+      res.writeHead(req.url === "/healthz/readiness" ? 200 : 404);
+      res.end('{"status":"ok"}');
+    });
+    await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = stub.address();
+      assert.ok(address && typeof address === "object");
+      process.env.N8N_INTERNAL_URL = "http://127.0.0.1:" + address.port;
+      process.env.MACHINE_KEYS = JSON.stringify(keys);
+      const info = await integrations();
+      assert.equal(info.healthy, true);
+      assert.equal(
+        info.webhookUrl,
+        "https://editor.example.test/webhook/astra-events",
+      );
+      assert.deepEqual(info.scopes, ["search", "events", "delivery"]);
+      process.env.MACHINE_KEYS = JSON.stringify([
+        ...keys,
+        { workspace: other.id, scope: "events", digest: hash(randomUUID()) },
+      ]);
+      assert.equal((await integrations()).webhookUrl, "");
+      process.env.N8N_WORKSPACE_PATHS = "true";
+      assert.equal(
+        (await integrations()).webhookUrl,
+        info.webhookUrl + "-" + w,
+      );
+    } finally {
+      stub.close();
+      process.env.N8N_URL = "";
+      process.env.N8N_INTERNAL_URL = "";
+      process.env.MACHINE_KEYS = JSON.stringify(keys);
+    }
+    await machine("/outreach/tick", token).expect(401);
+    await machine("/outreach/event", deliveryToken).expect(401);
+    await machine("/outreach/event", eventToken, { kind: "replied" }).expect(
+      422,
+    );
+    await machine("/outreach/tick", deliveryToken).expect(200, {
+      claimed: false,
+    });
+    await post("integrations/n8n/trigger", { scope: "events" }).expect(422);
+    await post("integrations/n8n/trigger", { scope: "delivery" }).expect(200, {
+      ok: true,
+      scope: "delivery",
+      result: { claimed: false },
+    });
     const at = new Date("2030-01-01T12:00:00Z");
     at.setDate(
       at.getDate() +
@@ -253,8 +322,12 @@ test(
       if (index === 2) assert.equal(+current.nextAt - +at, 3 * 86400000);
       const kind = index === 0 ? "replied" : "opted out";
       const event = { eventKey: randomUUID(), kind, contactId: c.id } as const;
-      await receive(w, event);
-      assert.deepEqual(await receive(w, event), { duplicate: true });
+      await machine("/outreach/event", eventToken, event).expect(200, {
+        accepted: true,
+      });
+      await machine("/outreach/event", eventToken, event).expect(200, {
+        duplicate: true,
+      });
       for (const k of [campaign, linked])
         assert.equal((await s.get("campaigns", k)).status, kind);
     }

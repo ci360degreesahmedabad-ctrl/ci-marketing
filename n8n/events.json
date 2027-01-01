@@ -4,7 +4,9 @@
   "settings": {
     "executionOrder": "v1",
     "saveDataSuccessExecution": "none",
-    "saveDataErrorExecution": "none"
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
   },
   "nodes": [
     {
@@ -12,6 +14,7 @@
       "name": "Start",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
+      "webhookId": "astra-events-webhook",
       "position": [
         0,
         0
@@ -45,15 +48,23 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ $json.body }}",
-        "options": {}
+        "jsonBody": "={{ { eventKey: $json.body.eventKey, contactId: $json.body.contactId, kind: $json.body.kind, attemptId: $json.body.attemptId, receipt: $json.body.receipt } }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
       },
       "credentials": {
         "httpHeaderAuth": {
           "id": "CONFIGURE_events",
           "name": "CI360Degrees Marketing Automation events"
         }
-      }
+      },
+      "retryOnFail": false
     }
   ],
   "connections": {

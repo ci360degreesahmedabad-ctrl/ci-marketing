@@ -50,6 +50,9 @@ services:
       VERIFIED_SENDER: ${VERIFIED_SENDER:-}
       LINKEDIN_APPROVED: ${LINKEDIN_APPROVED:-false}
       WHATSAPP_APPROVED: ${WHATSAPP_APPROVED:-false}
+      N8N_URL: ${N8N_URL:-}
+      N8N_INTERNAL_URL: ${N8N_INTERNAL_URL:-http://n8n:5678}
+      N8N_WORKSPACE_PATHS: ${N8N_WORKSPACE_PATHS:-false}
       MACHINE_KEYS: ${MACHINE_KEYS:-[]}
     depends_on:
       migrate:

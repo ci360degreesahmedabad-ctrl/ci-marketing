@@ -4,7 +4,9 @@
   "settings": {
     "executionOrder": "v1",
     "saveDataSuccessExecution": "none",
-    "saveDataErrorExecution": "none"
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
   },
   "nodes": [
     {
@@ -41,14 +43,22 @@
         "url": "http://api:4180/automation/tick",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
-        "options": {}
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
       },
       "credentials": {
         "httpHeaderAuth": {
           "id": "CONFIGURE_search",
           "name": "CI360Degrees Marketing Automation search"
         }
-      }
+      },
+      "retryOnFail": false
     }
   ],
   "connections": {

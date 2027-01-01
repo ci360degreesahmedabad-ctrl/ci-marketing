@@ -9,6 +9,7 @@ import { crm } from "./crm";
 import { adaptersMachine } from "./adapters";
 import { intakeMachine } from "./intake";
 import { machine } from "./outreach";
+import { sellbirdMachine } from "./sellbird";
 export const app = express();
 // Number of trusted reverse proxies, so rate limits see the visitor's address.
 const hops = Number(process.env.TRUST_PROXY || 0);
@@ -49,7 +50,14 @@ app.get("/health", async (_req, res) => {
   await one("SELECT 1");
   res.json({ ok: true });
 });
-app.use(express.json({ limit: "48kb" }));
+app.use(
+  express.json({
+    limit: "48kb",
+    verify: (req, _res, buf) => {
+      (req as unknown as { rawBody?: Buffer }).rawBody = buf;
+    },
+  }),
+);
 app.use(
   rateLimit({
     limit: 600,
@@ -60,6 +68,7 @@ app.use(
 app.use(machine);
 app.use(intakeMachine);
 app.use(adaptersMachine);
+app.use(sellbirdMachine);
 app.use("/api/v1", (req, res, next) => {
   res.set("Cache-Control", "no-store");
   if (req.method !== "GET")
