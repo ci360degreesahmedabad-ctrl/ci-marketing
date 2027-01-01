@@ -716,3 +716,23 @@ export const sellbirdSimulateSchema = z.object({
   companyName: z.string().trim().max(160).optional(),
   note: z.string().trim().max(300).optional(),
 });
+
+export const teamFollowupChannels = [
+  "call",
+  "whatsapp",
+  "email",
+  "meeting",
+  "note",
+] as const;
+
+export const teamFollowupSchema = z.object({
+  channel: z.enum(teamFollowupChannels).default("call"),
+  outcome: z.string().trim().min(2).max(500),
+  nextFollowUp: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
+    .optional()
+    .or(z.literal("")),
+  markReviewed: z.boolean().default(true),
+});
