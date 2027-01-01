@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { stages } from "../../packages/shared/index";
 import { api, cash, initials, totals, type Page, type Row } from "./core";
+import { SellbirdPanel } from "./sellbird";
 export const colors = [
   "#68798e",
   "#466ed0",
@@ -102,6 +103,13 @@ function Archived({
     </>
   );
 }
+export function n8nStatus(info?: Row) {
+  if (info?.invalid) return "Check configuration";
+  if (info?.healthy === false) return "Unavailable";
+  if (info?.healthy === true) return "Server reachable";
+  return info?.configured ? "Readiness unknown" : "Not configured";
+}
+
 export function Sales({
   data,
   save,
@@ -114,6 +122,29 @@ export function Sales({
   const [filter, set] = useState(view),
     [q, search] = useState(""),
     [page, turn] = useState(0);
+  const n8n = data.integrations?.n8n;
+  const [tickResult, setTickResult] = useState("");
+  function runTick(scope: "search" | "delivery") {
+    if (
+      scope === "delivery" &&
+      !confirm(
+        "Run the CRM delivery check now? This may send one approved message.",
+      )
+    )
+      return;
+    setTickResult("");
+    save("integrations/n8n/trigger", { scope }, "POST", ({ result }) => {
+      setTickResult(
+        scope === "search"
+          ? result.queued
+            ? "Search queued."
+            : "No search due."
+          : result.claimed
+            ? "Delivery attempted. Check the campaign for confirmation."
+            : "No delivery attempted.",
+      );
+    });
+  }
   const active = list.filter((c) => c.active),
     won = list.filter((c) => c.won),
     due = list.filter((c) => c.queue),
@@ -232,6 +263,49 @@ export function Sales({
               )}
             </section>
           </div>
+          <section>
+            <div className="line">
+              <div>
+                <h2>n8n automation</h2>
+                <p>
+                  {n8n?.invalid
+                    ? "Check the n8n URLs, workspace paths and machine keys."
+                    : "Check published workflows in n8n. Manual checks run directly in the CRM."}
+                </p>
+              </div>
+              <div className="row">
+                <span className="pill">{n8nStatus(n8n)}</span>
+                {n8n?.url && (
+                  <a
+                    href={n8n.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="button"
+                  >
+                    <ExternalLink /> Open n8n
+                  </a>
+                )}
+                {data.user.role === "owner" && (
+                  <>
+                    <button type="button" onClick={() => runTick("search")}>
+                      Check search now
+                    </button>
+                    <button type="button" onClick={() => runTick("delivery")}>
+                      Check delivery now
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+            <p>
+              <small>
+                Configured scopes: {n8n?.scopes?.join(", ") || "none"}
+                {n8n?.webhookUrl ? ` · Webhook: ${n8n.webhookUrl}` : ""}
+              </small>
+            </p>
+            {tickResult && <p role="status">{tickResult}</p>}
+          </section>
+          <SellbirdPanel role={String(data.user.role || "")} save={save} />
         </>
       )}
       <section>

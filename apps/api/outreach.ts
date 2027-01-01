@@ -22,6 +22,7 @@ import {
   type Scope,
 } from "./db";
 import { tick } from "./leads";
+import { activeSkillsForScope } from "./sellbird";
 
 const request = z.object({
   contactId: z.uuid(),
@@ -188,13 +189,23 @@ crm.post("/campaigns/generate", async (req, res) => {
   );
   const co = await s.get("companies", c.companyId);
   check(!co.archived, "Archived company", 409);
+  const writerSkills = demo ? [] : await activeSkillsForScope(s, "writer");
   const data = pair.parse(
     demo
       ? example(c.name, co.name, b)
       : await claude(
           s.w,
-          "Write separate email and LinkedIn messages for this business role using offer, tone, sender and CTA. Return {email:[{subject,body}],linkedin:[{subject,body}]}. Each array contains exactly three items: introduction, useful follow up and closing note. Include Reply stop to opt out every time. No sensitive data or invented relationships.",
-          { ...b, name: c.name, role: c.role, company: co.name },
+          "Write separate email and LinkedIn messages for this business role using offer, tone, sender, CTA and the workspace sales playbooks. Return {email:[{subject,body}],linkedin:[{subject,body}]}. Each array contains exactly three items: introduction, useful follow up and closing note. Include Reply stop to opt out every time. No sensitive data or invented relationships.",
+          {
+            ...b,
+            name: c.name,
+            role: c.role,
+            company: co.name,
+            playbooks: writerSkills.map((sk) => ({
+              title: sk.title,
+              guidance: String(sk.body).slice(0, 1500),
+            })),
+          },
         ),
   );
   const ids = await tx(async (db) => {
@@ -316,14 +327,109 @@ function enabled(channel: string) {
         : process.env.LINKEDIN_APPROVED === "true")
   );
 }
-crm.get("/integrations", (_req, res) => {
+const machineKeys = z.array(
+  z.object({
+    workspace: z.uuid().toLowerCase(),
+    scope: z.enum(["search", "delivery", "events"]),
+    digest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/i)
+      .toLowerCase(),
+  }),
+);
+function configuredKeys() {
+  try {
+    const keys = machineKeys.parse(
+      JSON.parse(process.env.MACHINE_KEYS || "[]"),
+    );
+    // Reusing a token across tenants or actions makes its authority ambiguous.
+    if (new Set(keys.map((k) => k.digest)).size === keys.length) return keys;
+  } catch {
+    // Invalid server configuration must never be echoed to callers.
+  }
+  return null;
+}
+
+function serviceUrl(raw: string | undefined) {
+  if (!raw?.trim()) return "";
+  try {
+    const url = new URL(raw);
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      return "";
+    return url.href.replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+crm.get("/integrations", async (req, res) => {
+  const keys = configuredKeys();
+  const scopes = [
+    ...new Set(
+      (keys || [])
+        .filter((k) => k.workspace === req.user.w.toLowerCase())
+        .map((k) => k.scope),
+    ),
+  ];
+  const url = serviceUrl(process.env.N8N_URL);
+  const internal = serviceUrl(process.env.N8N_INTERNAL_URL || url);
+  let healthy: boolean | null = null;
+  if (url && internal) {
+    try {
+      const r = await fetch(internal + "/healthz/readiness", {
+        signal: AbortSignal.timeout(1500),
+        redirect: "error",
+      });
+      healthy = r.ok && (await r.json()).status === "ok";
+    } catch {
+      healthy = false;
+    }
+  }
+  const perWorkspace = process.env.N8N_WORKSPACE_PATHS === "true";
+  const shared = new Set(keys?.map((k) => k.workspace)).size > 1;
+  const invalid =
+    !keys ||
+    (shared && !perWorkspace) ||
+    Boolean(process.env.N8N_URL?.trim() && (!url || !internal));
+  const showLinks = req.user.role === "owner" && url;
   res.json({
     demo,
     ai: live(),
     email: enabled("email"),
     linkedin: enabled("linkedin"),
     whatsapp: enabled("whatsapp"),
+    n8n: {
+      configured: Boolean(url || scopes.length),
+      invalid,
+      url: showLinks ? url : "",
+      healthy,
+      scopes,
+      webhookUrl:
+        showLinks && !invalid && scopes.includes("events")
+          ? url +
+            "/webhook/astra-events" +
+            (perWorkspace ? "-" + req.user.w.toLowerCase() : "")
+          : "",
+    },
   });
+});
+crm.post("/integrations/n8n/trigger", async (req, res) => {
+  owner(req.user);
+  const target = z.enum(["search", "delivery"]).parse(req.body?.scope);
+  const out =
+    target === "search" ? await tick(req.user.w) : await dispatch(req.user.w);
+  await scope(req.user.w).audit(
+    "n8n.trigger." + target,
+    req.user.w,
+    req.user.id,
+  );
+  res.json({ ok: true, scope: target, result: out });
 });
 write("/campaigns/:id/edit", async (s, u, b, k) => {
   owner(u);
@@ -686,17 +792,11 @@ for (const [path, scopeName] of [
 ]) {
   machine.post(path, async (req, res) => {
     const token = req.get("Authorization")?.match(/^Bearer (.{32,256})$/)?.[1];
-    const credentials = z
-      .array(
-        z.object({
-          workspace: z.uuid(),
-          scope: z.string(),
-          digest: z.string().length(64),
-        }),
-      )
-      .parse(JSON.parse(process.env.MACHINE_KEYS || "[]"));
+    const credentials = configuredKeys();
+    check(credentials, "Machine authentication unavailable", 503);
+    const digest = token && hash(token);
     const auth = credentials.find(
-      (k) => token && k.scope === scopeName && k.digest === hash(token),
+      (k) => k.scope === scopeName && k.digest === digest,
     );
     check(auth, "Invalid machine credentials", 401);
     const w = auth.workspace;

@@ -616,3 +616,103 @@ export const channelCatalog = [
     manualFallback: "POST /api/v1/enquiries/import (approved batch import)",
   },
 ] as const;
+
+export const salesSkillCategories = [
+  "email_framework",
+  "signal_playbook",
+  "objection_handling",
+  "lead_qualification",
+  "offer_strategy",
+  "sales_methodology",
+  "linkedin_outreach",
+] as const;
+
+export const salesSkillSlug = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9][a-z0-9_-]{1,79}$/, "Use lowercase letters, digits, - or _");
+
+export const salesSkillCreateSchema = z.object({
+  slug: salesSkillSlug,
+  title: name.max(140),
+  category: z.enum(salesSkillCategories).default("sales_methodology"),
+  agentScope: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^[a-z,]+$/, "Use comma-separated scopes such as writer,handler")
+    .default("writer,handler"),
+  body: z.string().trim().min(10).max(20000),
+  active: z.boolean().default(true),
+});
+
+export const salesSkillUpdateSchema = z.object({
+  title: name.max(140).optional(),
+  category: z.enum(salesSkillCategories).optional(),
+  agentScope: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^[a-z,]+$/, "Use comma-separated scopes such as writer,handler")
+    .optional(),
+  body: z.string().trim().min(10).max(20000).optional(),
+  active: z.boolean().optional(),
+  version: z.number().int().positive(),
+});
+
+export const sellbirdEventTypes = [
+  "lead.created",
+  "reply.received",
+  "meeting.booked",
+  "stage.changed",
+  "test.ping",
+] as const;
+
+export const sellbirdPersonSchema = z.object({
+  id: z.string().trim().max(120).optional(),
+  email: z.string().trim().max(254).optional().default(""),
+  name: z.string().trim().max(140).optional().default(""),
+  company: z.string().trim().max(160).optional().default(""),
+  stage: z.string().trim().max(60).optional().default(""),
+  source: z.string().trim().max(60).optional().default("sellbird"),
+});
+
+export const sellbirdEventSchema = z.object({
+  id: z.string().trim().min(1).max(160),
+  type: z.enum(sellbirdEventTypes),
+  created_at: z.string().trim().min(1).max(60).optional(),
+  api_version: z.string().trim().max(40).optional(),
+  data: z
+    .object({
+      person: sellbirdPersonSchema.optional(),
+      found_via: z.string().trim().max(160).optional(),
+      intent: z.string().trim().max(80).optional(),
+      text: z.string().trim().max(2000).optional(),
+      conversation_id: z.string().trim().max(120).optional(),
+      needs_you: z.boolean().optional(),
+      meeting: z
+        .object({
+          starts_at: z.string().trim().max(60).nullable().optional(),
+          title: z.string().trim().max(160).optional(),
+        })
+        .optional(),
+      emails_cancelled: z.number().int().nonnegative().optional(),
+      from: z.string().trim().max(60).optional(),
+      to: z.string().trim().max(60).optional(),
+      by: z.string().trim().max(80).optional(),
+      reason: z.string().trim().max(300).optional(),
+      message: z.string().trim().max(300).optional(),
+    })
+    .default({}),
+});
+
+export const sellbirdSimulateSchema = z.object({
+  type: z.enum(sellbirdEventTypes).default("lead.created"),
+  personName: z.string().trim().max(140).optional(),
+  personEmail: z.string().trim().max(254).optional(),
+  companyName: z.string().trim().max(160).optional(),
+  note: z.string().trim().max(300).optional(),
+});

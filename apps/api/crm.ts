@@ -37,11 +37,13 @@ import { adaptersCrm } from "./adapters";
 import { deliveryCrm } from "./delivery";
 import { intakeCrm } from "./intake";
 import { reportsCrm } from "./reports";
+import { sellbirdCrm } from "./sellbird";
 export const crm = Router();
 crm.use(intakeCrm);
 crm.use(adaptersCrm);
 crm.use(deliveryCrm);
 crm.use(reportsCrm);
+crm.use(sellbirdCrm);
 export const version = z.number().int().positive();
 type Write = (s: Scope, u: Row, b: Row, key: string) => Promise<unknown>;
 export function write(

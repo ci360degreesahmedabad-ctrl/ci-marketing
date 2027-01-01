@@ -1,0 +1,43 @@
+CREATE TABLE sales_skills (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  slug VARCHAR(80) NOT NULL,
+  title VARCHAR(140) NOT NULL,
+  category VARCHAR(40) NOT NULL DEFAULT 'sales_methodology',
+  agentScope VARCHAR(120) NOT NULL DEFAULT 'writer,handler',
+  body TEXT NOT NULL,
+  active TINYINT(1) NOT NULL DEFAULT 1,
+  updatedAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE(w, slug),
+  INDEX(w, active),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE sellbird_feed_events (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  deliveryId VARCHAR(160) NOT NULL,
+  eventType VARCHAR(40) NOT NULL,
+  personEmail VARCHAR(254) NOT NULL DEFAULT '',
+  personName VARCHAR(140) NOT NULL DEFAULT '',
+  companyName VARCHAR(160) NOT NULL DEFAULT '',
+  stage VARCHAR(60) NOT NULL DEFAULT '',
+  source VARCHAR(60) NOT NULL DEFAULT 'sellbird',
+  summary VARCHAR(500) NOT NULL DEFAULT '',
+  needsReview TINYINT(1) NOT NULL DEFAULT 0,
+  status VARCHAR(25) NOT NULL DEFAULT 'processed',
+  enquiryId CHAR(36) NULL,
+  companyId CHAR(36) NULL,
+  payloadJson LONGTEXT NOT NULL,
+  occurredAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE(w, deliveryId),
+  INDEX(w, occurredAt),
+  INDEX(w, eventType),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -14,13 +14,29 @@ Set CLAUDE_KEY and CLAUDE_MODEL for an authorized Anthropic Messages API project
 
 ## Orchestration
 
-Run `docker compose --profile automation up -d`. Open the local n8n editor at http://127.0.0.1:5678. Import n8n/search.json, delivery.json and events.json. All are inactive. Use a different high-entropy bearer secret for each workspace and scope (search, delivery, events). Generate each with a password manager. Put the raw value in the corresponding n8n Header Auth credential as Authorization with the Bearer prefix. Store only the SHA-256 hex digest of the raw secret in MACHINE_KEYS, a JSON array of objects shaped like the following.
+Select an import target from the repository root after installing dependencies. Each template is inactive. The API must be reachable from the machine or container running n8n.
+
+| Setup | Import files | CRM address used by the HTTP nodes |
+| --- | --- | --- |
+| API and n8n on the same Windows host | Run `node n8n/prepare.mjs native` and use the three files in `.local/n8n/native/` | `http://127.0.0.1:4180` |
+| Docker Compose | Run `docker compose --profile automation up -d` and use the three JSON files in `n8n/` | `http://api:4180` |
+
+Set `N8N_URL` to the browser-facing editor URL (locally `http://127.0.0.1:5678`). Use a URL without credentials, query or fragment. The API checks `/healthz/readiness` at `N8N_INTERNAL_URL`, defaulting to the editor on a native host and `http://n8n:5678` in Compose. Server readiness alone cannot confirm publication or credentials. The dashboard's owner controls invoke CRM actions directly. The delivery check can send one approved message when live delivery is enabled.
+
+1. Get the workspace ID from `GET /api/v1/workspaces`. For multiple workspaces, set `N8N_WORKSPACE_PATHS=true` and generate each set with `node n8n/prepare.mjs native WORKSPACE_UUID` or `node n8n/prepare.mjs docker WORKSPACE_UUID`. Use the generated subdirectory for that workspace. These copies have separate credential references and webhook paths. Update existing provider routes when switching modes.
+2. Generate a different random bearer secret (32–256 characters) for each workspace and scope. In the API's `MACHINE_KEYS` JSON, store the SHA-256 hex digest of each raw secret without its Bearer prefix. Invalid configuration or reused digests disable machine authentication. Restart the API after configuration changes.
 
 ```json
-[{"workspace":"WORKSPACE_UUID","scope":"search","digest":"SHA256_HEX_OF_RAW_SECRET"}]
+[
+  {"workspace":"WORKSPACE_UUID","scope":"search","digest":"SEARCH_SHA256_HEX"},
+  {"workspace":"WORKSPACE_UUID","scope":"delivery","digest":"DELIVERY_SHA256_HEX"},
+  {"workspace":"WORKSPACE_UUID","scope":"events","digest":"EVENTS_SHA256_HEX"}
+]
 ```
 
-Use the workspace ID returned by GET /api/v1/workspaces. Bind a separate provider header credential to the inbound n8n webhook. Verify the upstream signature in the provider gateway before forwarding. Use HTTPS outside the Compose network. Send stable provider event IDs. Keep webhook payload retention disabled and never include message text. Search and delivery checks run every 15 minutes when activated. Test on staging before enabling schedules.
+3. In each workflow, bind the API node to its own Header Auth credential with name `Authorization` and value `Bearer RAW_SECRET`. The events trigger needs a fourth, separate provider header credential. Keep all secrets out of workflow files. For an existing installation, back up each workflow and update its existing nodes in place. Avoid publishing duplicate schedules or competing webhooks.
+4. Configure the trusted gateway to verify provider signatures and POST normalized JSON to `/webhook/astra-events` or `/webhook/astra-events-WORKSPACE_UUID` in workspace mode. Use HTTPS outside local development or the private Compose network. Send only `eventKey`, `contactId`, `kind` and applicable `attemptId` and `receipt` as described below. Exclude message content. A successful response waits for CRM acceptance, duplicate detection or reconciliation. For transient failures the gateway should retry with the same event key. Check validation and credentials before replaying persistent failures.
+5. Test in staging with demo mode and external delivery disabled. Verify unauthenticated callbacks are refused, a synthetic reply is accepted once and replay returns `duplicate: true`. Check the search queue with the worker running and confirm the demo delivery response is `claimed: false`. The two schedules run every 15 minutes once published. HTTP requests stop after 30 seconds, reject redirects and never retry a delivery automatically. Reconcile uncertain attempts with the provider before taking action.
 
 ## First-party intake
 
@@ -56,3 +72,12 @@ Owners verify business contacts, generate drafts, edit and approve channels inde
 The relay must deduplicate the Idempotency-Key header, enforce sender, tenant and recipient authorization, and protect message content. It receives attemptId, campaignId, contactId, recipient, channel, sender, subject and body. Return a JSON state of sent with a receipt only for confirmed delivery, failed for a definitive rejection, or uncertain if pending. Ambiguous attempts never automatically retry. A due campaign whose contact opted out, changed or was archived after approval is stopped, and the next one is sent instead. Use POST /outreach/event with eventKey, contactId, attemptId, kind (delivered or failed) and provider receipt to reconcile. Reply, bounce and opt-out events use replied, bounced or opted out plus contactId and eventKey. Record suppression before importing previously opted-out contacts. Automated checks use 09:00–18:00 workspace time, 20 attempts per rolling hour and one step per tick. The follow-up waits three days from confirmation and the close waits four more.
 
 No live provider, user mailbox, scheduler activation or hosting deployment is included. A production rollout also needs TLS, isolated credentials, a configured sender gateway, tested restoration, and operational monitoring.
+
+## Sales playbook skills & Sellbird webhook data feed
+
+Each workspace gets 7 editable Markdown sales playbooks (`sales_skills`) covering email frameworks, buying signals, objection handling, lead qualification, offer strategy, sales methodology, and manual LinkedIn guidelines. Owners and editors can manage them directly on the Dashboard or via:
+
+- `GET /api/v1/sellbird/dashboard` — returns active playbooks, recent feed events, summary metrics, and the workspace webhook path.
+- `POST /api/v1/sellbird/skills` (owner) / `PUT /api/v1/sellbird/skills/:id` (owner/editor) — create or edit playbooks with optimistic version locking.
+- `POST /api/v1/sellbird/feed/simulate` (owner/editor) — inject a signed local fixture event (`lead.created`, `reply.received`, `meeting.booked`, `stage.changed`, `test.ping`) to verify the Dashboard feed without external credentials.
+- `POST /intake/sellbird/:workspaceId` — receives external Sellbird webhook events signed with `Sellbird-Signature: t=<unix>,v1=<hmac_sha256>` (verified in constant time against `SELLBIRD_WEBHOOK_SECRET` with a 5-minute replay window) and deduplicated by `Sellbird-Delivery`. Inbound `lead.created` events also enter the CRM first-party enquiry pipeline with `marketingOptIn: false` by default.

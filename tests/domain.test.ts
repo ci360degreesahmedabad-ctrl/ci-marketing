@@ -179,6 +179,35 @@ test("default brand, CRM stages, package compatibility and n8n templates", () =>
     assert.equal(post.parameters.url, url, file);
     assert.equal(post.parameters.genericAuthType, "httpHeaderAuth", file);
     assert.equal(post.credentials.httpHeaderAuth.id, credId, file);
+    assert.equal(wf.settings.saveManualExecutions, false);
+    assert.equal(wf.settings.saveExecutionProgress, false);
+    assert.equal(post.parameters.options.timeout, 30000);
+    assert.equal(
+      post.parameters.options.redirect.redirect.followRedirects,
+      false,
+    );
+    assert.equal(post.retryOnFail, false);
+    const start = wf.nodes[0];
+    assert.equal(wf.connections[start.name].main[0][0].node, post.name);
+    if (credId === "CONFIGURE_events") {
+      assert.ok(start.webhookId);
+      assert.equal(start.parameters.path, "astra-events");
+      assert.equal(start.parameters.authentication, "headerAuth");
+      assert.equal(start.credentials.httpHeaderAuth.id, "PROVIDER_SECRET");
+      assert.equal(start.parameters.responseMode, "lastNode");
+      for (const field of [
+        "eventKey",
+        "contactId",
+        "kind",
+        "attemptId",
+        "receipt",
+      ])
+        assert.ok(post.parameters.jsonBody.includes("$json.body." + field));
+    } else {
+      assert.deepEqual(start.parameters.rule.interval, [
+        { field: "minutes", minutesInterval: 15 },
+      ]);
+    }
   }
 });
 test("business-hours SLA deadline respects time zone and weekends", () => {
@@ -189,7 +218,11 @@ test("business-hours SLA deadline respects time zone and weekends", () => {
     workDays: "1,2,3,4,5",
   };
   // Friday 2026-12-04 17:30 IST = 12:00Z -> 60m SLA uses 30m Fri + 30m Mon 09:00-09:30 IST = Mon 04:00Z
-  const due = computeBusinessDeadline(new Date("2026-12-04T12:00:00Z"), 60, ist);
+  const due = computeBusinessDeadline(
+    new Date("2026-12-04T12:00:00Z"),
+    60,
+    ist,
+  );
   assert.equal(due.toISOString(), "2026-12-07T04:00:00.000Z");
   // Within business hours: Mon 10:00Z UTC + 45m = 10:45Z
   const utcDue = computeBusinessDeadline(new Date("2026-12-07T10:00:00Z"), 45, {
