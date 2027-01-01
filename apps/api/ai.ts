@@ -209,6 +209,7 @@ const fact = z.object({
   ]),
   detail: name,
   excerpt: quote,
+  confidence: z.number().int().min(0).max(100).default(85),
   currency: z
     .string()
     .regex(/^[A-Z]{3}$/)
@@ -303,6 +304,7 @@ export function fixture(company = "DuneLine Logistics", score = 92): Lead {
     }).map(([field, detail]) => ({
       field: field as Lead["facts"][number]["field"],
       detail,
+      confidence: field === "turnover" ? 92 : 85,
       excerpt:
         company +
         " reported " +

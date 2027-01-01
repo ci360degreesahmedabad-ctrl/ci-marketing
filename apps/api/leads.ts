@@ -1,6 +1,7 @@
-import { rule, clock, day, qualify } from "../../packages/shared/index";
+import { z } from "zod";
+import { rule, clock, day, name as nameSchema, qualify } from "../../packages/shared/index";
 import { allowed, extract, fixture, live, type Lead } from "./ai";
-import { owner, workspaceLock } from "./auth";
+import { editor, owner, workspaceLock } from "./auth";
 import { crm, saveDeal, version, write } from "./crm";
 import {
   check,
@@ -62,7 +63,7 @@ export async function promote(s: Scope, key: string, v: number, manual = true) {
     title: "Review company",
     notes: c.reason,
   });
-  for (const table of ["facts", "contacts", "evidence"])
+  for (const table of ["facts", "contacts", "evidence", "candidate_sources"])
     await s.db.execute(
       "UPDATE " + table + " SET companyId=? WHERE w=? AND candidateId=?",
       [id, s.w, key],
@@ -94,42 +95,129 @@ write("/leads/:id/dismiss", async (s, u, b, k) => {
     version.parse(b.version),
   );
 });
+write(
+  "/facts/:id",
+  async (s, u, b, k) => {
+    editor(u);
+    const parsed = z
+      .object({
+        detail: nameSchema,
+        confidence: z.coerce.number().int().min(0).max(100).optional(),
+        version: version,
+      })
+      .parse(b);
+    await s.update(
+      "facts",
+      k,
+      {
+        detail: parsed.detail,
+        ...(parsed.confidence !== undefined
+          ? { confidence: parsed.confidence }
+          : {}),
+        manualOverride: 1,
+      },
+      parsed.version,
+    );
+    await s.audit("facts.manual_override", k, u.id);
+  },
+  "patch",
+);
+crm.get("/leads/:id/sources", async (req, res) => {
+  const key = z.uuid().parse(req.params.id);
+  const s = scope(req.user.w);
+  res.json(
+    await s.list(
+      "SELECT id,candidateId,companyId,url,observedAt,runId,created FROM candidate_sources WHERE w=? AND (candidateId=? OR companyId=?) ORDER BY observedAt ASC",
+      [key, key],
+    ),
+  );
+});
 export async function ingest(
   s: Scope,
   runId: string,
   r: Row,
   lead: Lead,
   url: string,
+  observedAt = new Date(),
 ) {
   const { name, domain, reason, score } = lead,
     normalized = normalize(name);
-  const duplicate =
-    (await s.first("SELECT id FROM candidates WHERE w=? AND domain=?", [
-      domain,
-    ])) ||
-    (await s.first("SELECT id FROM companies WHERE w=? AND domain=?", [
-      domain,
-    ]));
-  if (duplicate) {
+  const existingCand = await s.first(
+    "SELECT id FROM candidates WHERE w=? AND domain=?",
+    [domain],
+  );
+  const existingCompany = await s.first(
+    "SELECT id FROM companies WHERE w=? AND domain=?",
+    [domain],
+  );
+  if (existingCand || existingCompany) {
     await s.exec("UPDATE runs SET duplicates=duplicates+1 WHERE w=? AND id=?", [
       runId,
     ]);
+    await s.add("candidate_sources", {
+      candidateId: existingCand?.id || null,
+      companyId: existingCompany?.id || null,
+      url,
+      observedAt,
+      runId,
+    });
+    // Enrich only missing fields; NEVER overwrite manual corrections
+    if (existingCompany) {
+      for (const { excerpt, ...fields } of lead.facts) {
+        const existingFact = await s.first(
+          "SELECT id,manualOverride FROM facts WHERE w=? AND companyId=? AND field=? LIMIT 1",
+          [existingCompany.id, fields.field],
+        );
+        if (!existingFact) {
+          const evidenceId = await s.add("evidence", {
+            url,
+            excerpt,
+            observed: day("UTC", observedAt),
+            observedAt,
+            companyId: existingCompany.id,
+          });
+          await s.add("facts", {
+            ...fields,
+            evidenceId,
+            companyId: existingCompany.id,
+            manualOverride: 0,
+          });
+        }
+      }
+      await s.audit("lead.deduplicated_company", existingCompany.id, null);
+    } else if (existingCand) {
+      await s.audit("lead.deduplicated_candidate", existingCand.id, null);
+    }
     return;
   }
-  const ambiguous =
-    (await s.first("SELECT id FROM companies WHERE w=? AND normalized=?", [
-      normalized,
-    ])) ||
-    (await s.first("SELECT id FROM candidates WHERE w=? AND normalized=?", [
-      normalized,
-    ]));
+  const competingCompany = await s.first(
+    "SELECT id FROM companies WHERE w=? AND normalized=?",
+    [normalized],
+  );
+  const competingCand = await s.first(
+    "SELECT id FROM candidates WHERE w=? AND normalized=?",
+    [normalized],
+  );
+  const ambiguous = competingCompany || competingCand;
   const candidateId = await s.add("candidates", {
     name,
     domain,
     score,
     normalized,
     runId,
-    reason: (ambiguous ? "Possible name match. " : "") + reason,
+    sourceUrl: url,
+    observedAt,
+    identityConflict: ambiguous ? 1 : 0,
+    competingCompanyId: competingCompany?.id || null,
+    reviewRequired: ambiguous ? 1 : 0,
+    reason: (ambiguous ? "Competing identity match. " : "") + reason,
+  });
+  await s.add("candidate_sources", {
+    candidateId,
+    companyId: null,
+    url,
+    observedAt,
+    runId,
   });
   for (const [table, items] of [
     ["facts", lead.facts],
@@ -139,7 +227,8 @@ export async function ingest(
       const evidenceId = await s.add("evidence", {
         url,
         excerpt,
-        observed: day("UTC"),
+        observed: day("UTC", observedAt),
+        observedAt,
         candidateId,
       });
       await s.add(table, { ...fields, evidenceId, candidateId });

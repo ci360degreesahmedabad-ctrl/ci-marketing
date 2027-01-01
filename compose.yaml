@@ -9,7 +9,7 @@ x-app: &app
     TRUST_PROXY: ${TRUST_PROXY:-1}
     NODE_ENV: ${NODE_ENV:-development}
     DEMO: ${DEMO:-false}
-    PRODUCT_NAME: ${PRODUCT_NAME:-Astra}
+    PRODUCT_NAME: ${PRODUCT_NAME:-CI360Degrees Marketing Automation}
     ALLOW_PAID: ${ALLOW_PAID:-false}
     CLAUDE_KEY: ${CLAUDE_KEY:-}
     CLAUDE_MODEL: ${CLAUDE_MODEL:-}
@@ -49,6 +49,7 @@ services:
       DELIVERY_KEY: ${DELIVERY_KEY:-}
       VERIFIED_SENDER: ${VERIFIED_SENDER:-}
       LINKEDIN_APPROVED: ${LINKEDIN_APPROVED:-false}
+      WHATSAPP_APPROVED: ${WHATSAPP_APPROVED:-false}
       MACHINE_KEYS: ${MACHINE_KEYS:-[]}
     depends_on:
       migrate:

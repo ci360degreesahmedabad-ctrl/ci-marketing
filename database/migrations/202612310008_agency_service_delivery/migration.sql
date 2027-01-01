@@ -1,0 +1,83 @@
+CREATE TABLE quotes (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  companyId CHAR(36) NOT NULL,
+  quoteNumber VARCHAR(60) NOT NULL,
+  versionNo INT NOT NULL DEFAULT 1,
+  serviceLine VARCHAR(30) NOT NULL,
+  subtotal DECIMAL(16,2) NOT NULL,
+  discountPct DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+  total DECIMAL(16,2) NOT NULL,
+  currency CHAR(3) NOT NULL DEFAULT 'INR',
+  scopeSummary TEXT NOT NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'draft',
+  discountApprovedBy CHAR(36) NULL,
+  acceptanceEventId VARCHAR(160) NULL,
+  acceptanceEvidence TEXT NULL,
+  signedAt DATETIME(3) NULL,
+  UNIQUE(w, quoteNumber, versionNo),
+  UNIQUE(w, acceptanceEventId),
+  INDEX(w, companyId),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w, companyId) REFERENCES companies(w, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE projects (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  companyId CHAR(36) NOT NULL,
+  quoteId CHAR(36) NOT NULL,
+  serviceLine VARCHAR(30) NOT NULL,
+  title VARCHAR(180) NOT NULL,
+  briefJson TEXT NOT NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'kickoff_scheduled',
+  publishApproved BOOLEAN NOT NULL DEFAULT 0,
+  spendApproved BOOLEAN NOT NULL DEFAULT 0,
+  UNIQUE(w, quoteId),
+  INDEX(w, companyId),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w, companyId) REFERENCES companies(w, id),
+  FOREIGN KEY (w, quoteId) REFERENCES quotes(w, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE project_kickoffs (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  projectId CHAR(36) NOT NULL,
+  title VARCHAR(180) NOT NULL,
+  checklistJson TEXT NOT NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'scheduled',
+  UNIQUE(w, projectId),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w, projectId) REFERENCES projects(w, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE draft_invoices (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  companyId CHAR(36) NOT NULL,
+  projectId CHAR(36) NOT NULL,
+  quoteId CHAR(36) NOT NULL,
+  amount DECIMAL(16,2) NOT NULL,
+  currency CHAR(3) NOT NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'draft',
+  billingApprovedBy CHAR(36) NULL,
+  UNIQUE(w, quoteId),
+  INDEX(w, companyId),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w, companyId) REFERENCES companies(w, id),
+  FOREIGN KEY (w, projectId) REFERENCES projects(w, id),
+  FOREIGN KEY (w, quoteId) REFERENCES quotes(w, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

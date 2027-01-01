@@ -1,4 +1,6 @@
-# Astra · Prospect Desk
+# CI360Degrees Marketing Automation · Prospect Desk
+
+Use the [Codex development prompt](docs/CODEX-DEVELOPMENT-LOOP.md) to plan, implement and verify the next feature. Set `PRODUCT_NAME` to override the display name. Existing workspace names, package identifiers, database names and the `X-Astra` header remain compatible.
 
 A sales workspace for pipeline tracking, lead research, decision-maker profiles and approval-based outreach. The product name comes from `PRODUCT_NAME`. Node 24 serves the React build and Express API. MySQL stores all CRM and queue state.
 
@@ -85,7 +87,7 @@ flowchart LR
   Relay --> Events[n8n event webhook] --> API
 ```
 
-Members log sales activities. Editors also administer companies, reps, prices and shared content. Only owners manage invitations, lead rules, approvals, export and erasure. Sessions are HttpOnly with strict SameSite. Each mutation requires X-Astra and the session CSRF header. Workspace foreign keys isolate linked records. Database timestamps use UTC. The workspace zone controls calendar due dates and scheduling. Archived companies are hidden until an editor restores them from Companies with the Archived filter. Restoring does not restart stopped outreach. Revoked members lose access immediately and can be invited again. Retention purges audit history. Contact erasure anonymizes structured contact and message fields and keeps suppression hashes. Independently review free-form notes, source references, logs outside Astra and backups for personal data.
+Members log sales activities. Editors also administer companies, reps, prices and shared content. Only owners manage invitations, lead rules, approvals, export and erasure. Sessions are HttpOnly with strict SameSite. Each mutation requires X-Astra and the session CSRF header. Workspace foreign keys isolate linked records. Database timestamps use UTC. The workspace zone controls calendar due dates and scheduling. Archived companies are hidden until an editor restores them from Companies with the Archived filter. Restoring does not restart stopped outreach. Revoked members lose access immediately and can be invited again. Retention purges audit history. Contact erasure anonymizes structured contact and message fields and keeps suppression hashes. Independently review free-form notes, source references, external logs and backups for personal data.
 
 See [API examples](docs/openapi.json) and [provider setup](docs/integrations.md). The example data, sample model responses and test delivery receipts provide no proof of provider access.
 

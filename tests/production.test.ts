@@ -18,6 +18,7 @@ async function start(
       PORT: "4184",
       ACCOUNT_RELAY: "",
       ACCOUNT_KEY: "",
+      PRODUCT_NAME: "",
       ...extra,
     },
   });
@@ -77,7 +78,9 @@ test(
       member = client();
     // Nobody gets in without credentials.
     assert.equal((await admin("auth/demo", {})).status, 404);
-    assert.equal((await admin("auth/config")).body.signup, false);
+    const cfg = (await admin("auth/config")).body;
+    assert.equal(cfg.signup, false);
+    assert.equal(cfg.brand, "CI360Degrees Marketing Automation");
     const outsider = { email: mate, password, workspace: "X", zone: "UTC" };
     assert.equal((await admin("auth/signup", outsider)).status, 503);
     for (const x of [email, mate])
@@ -143,7 +146,9 @@ test(
     server = await start({
       SUPER_ADMIN_EMAIL: email,
       SUPER_ADMIN_PASSWORD: "replaced-password",
+      PRODUCT_NAME: "Custom Agency Desk",
     });
+    assert.equal((await admin("auth/config")).body.brand, "Custom Agency Desk");
     assert.equal((await admin("workspaces")).status, 401);
     assert.equal(await signIn(email, password), 401);
     assert.equal(await signIn(email, "replaced-password"), 200);

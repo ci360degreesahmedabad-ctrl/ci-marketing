@@ -6,6 +6,8 @@ import { ZodError } from "zod";
 import { Problem, one, check } from "./db";
 import { auth, account, identify } from "./auth";
 import { crm } from "./crm";
+import { adaptersMachine } from "./adapters";
+import { intakeMachine } from "./intake";
 import { machine } from "./outreach";
 export const app = express();
 // Number of trusted reverse proxies, so rate limits see the visitor's address.
@@ -56,6 +58,8 @@ app.use(
   }),
 );
 app.use(machine);
+app.use(intakeMachine);
+app.use(adaptersMachine);
 app.use("/api/v1", (req, res, next) => {
   res.set("Cache-Control", "no-store");
   if (req.method !== "GET")

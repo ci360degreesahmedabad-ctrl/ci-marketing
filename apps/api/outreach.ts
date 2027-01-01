@@ -1,8 +1,15 @@
 import { Router } from "express";
 import { z } from "zod";
-import { clock, name, next, sequence } from "../../packages/shared/index";
+import {
+  appointmentSchema,
+  clock,
+  name,
+  next,
+  rescheduleSchema,
+  sequence,
+} from "../../packages/shared/index";
 import { claude, live } from "./ai";
-import { owner, workspaceLock } from "./auth";
+import { editor, owner, workspaceLock } from "./auth";
 import { crm, version, write } from "./crm";
 import {
   check,
@@ -93,9 +100,82 @@ export async function createPair(
     ids.push(campaignId);
     for (const [position, step] of data[channel].entries())
       await s.add("steps", { ...step, campaignId, position });
+    await s.add("draft_versions", {
+      campaignId,
+      versionNo: 1,
+      stepsJson: JSON.stringify(data[channel]),
+      editorId: null,
+    });
   }
   return ids;
 }
+crm.post("/campaigns/whatsapp", async (req, res) => {
+  owner(req.user);
+  const b = request.parse(req.body),
+    s = scope(req.user.w);
+  const c = await s.get("contacts", b.contactId);
+  check(
+    c.companyId && c.verified && c.phone,
+    "Verify this CRM contact with a phone number before WhatsApp drafting",
+    409,
+  );
+  const co = await s.get("companies", c.companyId);
+  check(!co.archived, "Archived company", 409);
+  const first = c.name.split(" ")[0];
+  const steps = sequence.parse([
+    {
+      subject: "",
+      body: `Hi ${first}, ${b.sender} here regarding ${b.offer} for ${co.name}. ${b.cta} Reply stop to opt out.`,
+    },
+    {
+      subject: "",
+      body: `Quick follow-up ${first} on ${b.offer} for ${co.name}. ${b.cta} Reply stop to opt out.`,
+    },
+    {
+      subject: "",
+      body: `Closing the loop ${first} — let us know if ${b.offer} is useful later. Reply stop to opt out.`,
+    },
+  ]);
+  const campaignId = await tx(async (db) => {
+    await workspaceLock(db, s.w);
+    const t = scope(s.w, db);
+    owner(await t.get("members", req.user.id));
+    await clear(t, c);
+    const cid = await t.add("campaigns", {
+      contactId: c.id,
+      channel: "whatsapp",
+      recipient: c.phone,
+      sender: b.sender,
+    });
+    for (const [position, step] of steps.entries())
+      await t.add("steps", { ...step, campaignId: cid, position });
+    await t.add("draft_versions", {
+      campaignId: cid,
+      versionNo: 1,
+      stepsJson: JSON.stringify(steps),
+      editorId: req.user.id,
+    });
+    await t.audit("campaign.whatsapp", cid, req.user.id);
+    return cid;
+  });
+  res.json({ id: campaignId });
+});
+crm.get("/campaigns/:id/versions", async (req, res) => {
+  const key = z.uuid().parse(req.params.id);
+  const s = scope(req.user.w);
+  await s.get("campaigns", key);
+  const [drafts, approvals] = await Promise.all([
+    s.list(
+      "SELECT id,campaignId,versionNo,editorId,created FROM draft_versions WHERE w=? AND campaignId=? ORDER BY versionNo ASC, created ASC",
+      [key],
+    ),
+    s.list(
+      "SELECT id,campaignId,contentVersion,memberId,created FROM approvals WHERE w=? AND campaignId=? ORDER BY created ASC",
+      [key],
+    ),
+  ]);
+  res.json({ drafts, approvals });
+});
 crm.post("/campaigns/generate", async (req, res) => {
   owner(req.user);
   const b = request.parse(req.body),
@@ -133,14 +213,17 @@ crm.post("/campaigns/generate", async (req, res) => {
   res.json({ ids });
 });
 function identities(c: Row) {
-  return [c.email, c.linkedin].filter(Boolean).map((v) =>
+  return [c.email, c.linkedin, c.phone].filter(Boolean).map((v) =>
     hash(
-      v
+      String(v)
         .trim()
         .toLowerCase()
         .replace(/[?#].*|\/$/g, ""),
     ),
   );
+}
+function contactRecipient(c: Row, channel: string) {
+  return channel === "whatsapp" ? c.phone : c[channel];
 }
 async function clear(s: Scope, c: Row) {
   const ids = identities(c);
@@ -170,7 +253,9 @@ function enabled(channel: string) {
     !!process.env.DELIVERY_KEY &&
     (channel === "email"
       ? !!process.env.VERIFIED_SENDER
-      : process.env.LINKEDIN_APPROVED === "true")
+      : channel === "whatsapp"
+        ? process.env.WHATSAPP_APPROVED === "true"
+        : process.env.LINKEDIN_APPROVED === "true")
   );
 }
 crm.get("/integrations", (_req, res) => {
@@ -179,6 +264,7 @@ crm.get("/integrations", (_req, res) => {
     ai: live(),
     email: enabled("email"),
     linkedin: enabled("linkedin"),
+    whatsapp: enabled("whatsapp"),
   });
 });
 write("/campaigns/:id/edit", async (s, u, b, k) => {
@@ -195,12 +281,14 @@ write("/campaigns/:id/edit", async (s, u, b, k) => {
       "UPDATE steps SET subject=?,body=? WHERE w=? AND campaignId=? AND position=?",
       [step.subject, step.body, s.w, k, i],
     );
-  await s.update(
-    "campaigns",
-    k,
-    { status: "draft", nextAt: null },
-    version.parse(b.version),
-  );
+  const ver = version.parse(b.version);
+  await s.update("campaigns", k, { status: "draft", nextAt: null }, ver);
+  await s.add("draft_versions", {
+    campaignId: k,
+    versionNo: ver + 1,
+    stepsJson: JSON.stringify(steps),
+    editorId: u.id,
+  });
 });
 write("/campaigns/:id/approve", async (s, u, b, k) => {
   owner(u);
@@ -210,7 +298,7 @@ write("/campaigns/:id/approve", async (s, u, b, k) => {
     a.status === "draft" &&
       c.verified &&
       a.recipient &&
-      a.recipient === c[a.channel],
+      a.recipient === contactRecipient(c, a.channel),
     "Verified recipient required",
     409,
   );
@@ -253,7 +341,7 @@ async function validate(s: Scope, a: Row) {
   const c = await s.get("contacts", a.contactId);
   check(
     c.verified &&
-      c[a.channel] === a.recipient &&
+      contactRecipient(c, a.channel) === a.recipient &&
       !(await s.get("companies", c.companyId)).archived,
     "Invalid recipient",
     409,
@@ -397,6 +485,20 @@ const deliver: Delivery = async (payload) => {
     })
     .parse(await res.json());
 };
+export async function reconcilePendingSends(w: string) {
+  return tx(async (db) => {
+    await workspaceLock(db, w);
+    const s = scope(w, db);
+    const held = await s.exec(
+      "UPDATE campaigns SET status='uncertain',nextAt=NULL,version=version+1 WHERE w=? AND status='sending'",
+    );
+    await s.exec(
+      "UPDATE attempts SET state='uncertain' WHERE w=? AND state='sending'",
+    );
+    await s.audit("ops.reconcile_pending", w, null);
+    return { heldForReconciliation: held };
+  });
+}
 export async function dispatch(
   w: string,
   at = new Date(),
@@ -421,7 +523,9 @@ export async function dispatch(
       ).n >= 20
     )
       return;
-    const channels = ["email", "linkedin"].filter((c) => testing || enabled(c));
+    const channels = ["email", "linkedin", "whatsapp"].filter(
+      (c) => testing || enabled(c),
+    );
     if (!channels.length) return;
     let a: Row | undefined, approval: Row | undefined;
     while (!approval) {
@@ -529,3 +633,71 @@ for (const [path, scopeName] of [
     );
   });
 }
+crm.get("/appointments", async (req, res) => {
+  res.json(
+    await scope(req.user.w).list(
+      "SELECT a.*, p.name person, co.name companyName FROM appointments a JOIN contacts p ON p.w=a.w AND p.id=a.contactId LEFT JOIN companies co ON co.w=a.w AND co.id=a.companyId WHERE a.w=? ORDER BY a.scheduledAt ASC",
+    ),
+  );
+});
+write("/appointments", async (s, u, b) => {
+  editor(u);
+  const parsed = appointmentSchema.parse(b);
+  const existing = await s.first(
+    "SELECT id,status,scheduledAt FROM appointments WHERE w=? AND bookingId=?",
+    [parsed.bookingId],
+  );
+  if (existing) {
+    return {
+      duplicate: true,
+      id: existing.id,
+      status: existing.status,
+      scheduledAt: existing.scheduledAt,
+    };
+  }
+  const c = await s.get("contacts", parsed.contactId);
+  const apptId = await s.add("appointments", {
+    bookingId: parsed.bookingId,
+    contactId: c.id,
+    companyId: c.companyId || null,
+    title: parsed.title,
+    scheduledAt: new Date(parsed.scheduledAt),
+    zone: parsed.zone,
+    status: "scheduled",
+    rescheduleCount: 0,
+  });
+  await s.audit("appointments.create", apptId, u.id);
+  return { duplicate: false, id: apptId };
+});
+write(
+  "/appointments/:id/reschedule",
+  async (s, u, b, k) => {
+    editor(u);
+    const parsed = rescheduleSchema.parse(b);
+    const existing = await s.get("appointments", k, true);
+    check(existing.status !== "cancelled", "Appointment cancelled", 409);
+    await s.update(
+      "appointments",
+      k,
+      {
+        scheduledAt: new Date(parsed.scheduledAt),
+        zone: parsed.zone || existing.zone,
+        status: "rescheduled",
+        rescheduleCount: Number(existing.rescheduleCount) + 1,
+      },
+      parsed.version,
+    );
+    await s.audit("appointments.reschedule", k, u.id);
+  },
+  "patch",
+);
+write("/appointments/:id/cancel", async (s, u, b, k) => {
+  editor(u);
+  await s.update(
+    "appointments",
+    k,
+    { status: "cancelled" },
+    version.parse(b.version),
+  );
+  await s.audit("appointments.cancel", k, u.id);
+});

@@ -17,7 +17,9 @@ import {
   type DB,
   type Row,
 } from "./db";
-import { name, zone } from "../../packages/shared/index";
+import { defaultProductName, name, zone } from "../../packages/shared/index";
+export const productName = () =>
+  process.env.PRODUCT_NAME?.trim() || defaultProductName;
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
@@ -156,7 +158,7 @@ export async function register(
 // The settings are the source of truth, so changing the password there and
 // restarting also recovers a lost super admin login.
 export async function ensureSuperAdmin() {
-  const { SUPER_ADMIN_EMAIL, SUPER_ADMIN_PASSWORD, PRODUCT_NAME } = process.env;
+  const { SUPER_ADMIN_EMAIL, SUPER_ADMIN_PASSWORD } = process.env;
   if (!SUPER_ADMIN_EMAIL && !SUPER_ADMIN_PASSWORD) return;
   const email = address.safeParse(SUPER_ADMIN_EMAIL?.trim()),
     pass = password.safeParse(SUPER_ADMIN_PASSWORD);
@@ -183,14 +185,13 @@ export async function ensureSuperAdmin() {
       [userId],
       db,
     );
-    if (!owned)
-      await addWorkspace(userId, PRODUCT_NAME || "Astra", "UTC", false, db);
+    if (!owned) await addWorkspace(userId, productName(), "UTC", false, db);
   });
 }
 auth.get("/config", (_req, res) => {
   res.json({
     demo,
-    brand: process.env.PRODUCT_NAME || "Astra",
+    brand: productName(),
     signup: demo || mailer(),
   });
 });

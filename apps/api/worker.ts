@@ -1,4 +1,5 @@
 import { rows, run } from "./db";
+import { escalateOverdueEnquiries, processIntakeOutbox } from "./intake";
 import { work } from "./leads";
 import { writeFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
@@ -9,6 +10,8 @@ while (true) {
       "SELECT id,retentionDays FROM workspaces",
     )) {
       await work(id);
+      await processIntakeOutbox(id);
+      await escalateOverdueEnquiries(id);
       await run(
         "DELETE FROM audit WHERE w=? AND created<DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)",
         [id, retentionDays],
