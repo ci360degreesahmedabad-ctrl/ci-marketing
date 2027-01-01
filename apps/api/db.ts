@@ -50,18 +50,29 @@ export async function run(sql: string, args: unknown[] = [], db: DB = pool) {
     .affectedRows;
 }
 export async function tx<T>(fn: (db: mysql.PoolConnection) => Promise<T>) {
-  const c = await pool.getConnection();
-  try {
-    await c.beginTransaction();
-    const result = await fn(c);
-    await c.commit();
-    return result;
-  } catch (e) {
-    await c.rollback();
-    throw e;
-  } finally {
-    c.release();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const c = await pool.getConnection();
+    try {
+      await c.beginTransaction();
+      const result = await fn(c);
+      await c.commit();
+      return result;
+    } catch (e) {
+      await c.rollback().catch(() => {});
+      const err = e as { code?: string; errno?: number };
+      if (
+        (err.code === "ER_LOCK_DEADLOCK" || err.errno === 1213) &&
+        attempt < 2
+      ) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw e;
+    } finally {
+      c.release();
+    }
   }
+  throw Error("Transaction failed");
 }
 export function scope(w: string, db: DB = pool) {
   const list = (sql: string, args: unknown[] = []) =>

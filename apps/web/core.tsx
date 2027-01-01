@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Layers3, X } from "lucide-react";
+import { defaultProductName } from "../../packages/shared/index";
 export type Row = Record<string, any>;
 export type Data = {
   user: Row;
@@ -77,7 +78,14 @@ export function Logo({ brand }: { brand: string }) {
   return (
     <div className="logo">
       <Layers3 size={31} />
-      {brand}
+      {brand === defaultProductName ? (
+        <span className="wordmark">
+          CI360Degrees{" "}
+          <span>Marketing Automation</span>
+        </span>
+      ) : (
+        <span>{brand}</span>
+      )}
     </div>
   );
 }

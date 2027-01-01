@@ -1,13 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   article,
   company,
+  computeBusinessDeadline,
   contact,
+  defaultProductName,
   health,
   day,
   qualify,
   next,
+  stages,
   type Deal,
 } from "../packages/shared/index";
 import { parseReply, validateLead, validateLeads } from "../apps/api/ai";
@@ -147,4 +151,52 @@ test("per-person drafts and independent channel messages", () => {
   );
   assert.equal(a.email.length, 3);
   assert.notDeepEqual(a.email, a.linkedin);
+});
+test("default brand, CRM stages, package compatibility and n8n templates", () => {
+  assert.equal(defaultProductName, "CI360Degrees Marketing Automation");
+  assert.deepEqual(
+    [...stages],
+    ["Suspect", "Prospect", "Approach", "Negotiation", "Closure", "Order"],
+  );
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.equal(pkg.name, "astra");
+  const expected: Array<[string, string, string]> = [
+    ["n8n/search.json", "http://api:4180/automation/tick", "CONFIGURE_search"],
+    [
+      "n8n/delivery.json",
+      "http://api:4180/outreach/tick",
+      "CONFIGURE_delivery",
+    ],
+    ["n8n/events.json", "http://api:4180/outreach/event", "CONFIGURE_events"],
+  ];
+  for (const [file, url, credId] of expected) {
+    const wf = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(wf.active, false, file);
+    assert.equal(wf.settings.saveDataSuccessExecution, "none", file);
+    assert.equal(wf.settings.saveDataErrorExecution, "none", file);
+    const post = wf.nodes.find((n: { id: string }) => n.id === "post");
+    assert.equal(post.parameters.method, "POST", file);
+    assert.equal(post.parameters.url, url, file);
+    assert.equal(post.parameters.genericAuthType, "httpHeaderAuth", file);
+    assert.equal(post.credentials.httpHeaderAuth.id, credId, file);
+  }
+});
+test("business-hours SLA deadline respects time zone and weekends", () => {
+  const ist = {
+    zone: "Asia/Kolkata",
+    workStart: "09:00",
+    workEnd: "18:00",
+    workDays: "1,2,3,4,5",
+  };
+  // Friday 2026-12-04 17:30 IST = 12:00Z -> 60m SLA uses 30m Fri + 30m Mon 09:00-09:30 IST = Mon 04:00Z
+  const due = computeBusinessDeadline(new Date("2026-12-04T12:00:00Z"), 60, ist);
+  assert.equal(due.toISOString(), "2026-12-07T04:00:00.000Z");
+  // Within business hours: Mon 10:00Z UTC + 45m = 10:45Z
+  const utcDue = computeBusinessDeadline(new Date("2026-12-07T10:00:00Z"), 45, {
+    zone: "UTC",
+    workStart: "09:00",
+    workEnd: "18:00",
+    workDays: "1,2,3,4,5",
+  });
+  assert.equal(utcDue.toISOString(), "2026-12-07T10:45:00.000Z");
 });

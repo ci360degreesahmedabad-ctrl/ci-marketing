@@ -14,7 +14,7 @@ export async function seed() {
     const { w } = await register(
       email,
       process.env.DEMO_PASSWORD || secret(),
-      email.startsWith("alex") ? "Astra Studio" : "Orchid Partners",
+      email.startsWith("alex") ? "CI360Degrees Studio" : "Orchid Partners",
       "UTC",
       true,
     );

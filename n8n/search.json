@@ -1,5 +1,5 @@
 {
-  "name": "Astra search",
+  "name": "CI360Degrees Marketing Automation search",
   "active": false,
   "settings": {
     "executionOrder": "v1",
@@ -29,7 +29,7 @@
     },
     {
       "id": "post",
-      "name": "Astra API",
+      "name": "CI360Degrees API",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -46,7 +46,7 @@
       "credentials": {
         "httpHeaderAuth": {
           "id": "CONFIGURE_search",
-          "name": "Astra search"
+          "name": "CI360Degrees Marketing Automation search"
         }
       }
     }
@@ -56,7 +56,7 @@
       "main": [
         [
           {
-            "node": "Astra API",
+            "node": "CI360Degrees API",
             "type": "main",
             "index": 0
           }

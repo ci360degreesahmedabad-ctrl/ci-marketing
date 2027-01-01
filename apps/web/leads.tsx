@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   CalendarClock,
   ListChecks,
@@ -10,8 +11,9 @@ import {
   Building2,
   Mail,
   Linkedin,
+  MessageCircle,
 } from "lucide-react";
-import { Field, Form, useDetail, Waiting, type Page, type Row } from "./core";
+import { api, Field, Form, useDetail, Waiting, type Page, type Row } from "./core";
 import { Metrics } from "./sales";
 export function Leads({ view, data, go, open, save }: Page & { view: string }) {
   const r = data.rules,
@@ -190,8 +192,15 @@ export function Leads({ view, data, go, open, save }: Page & { view: string }) {
                     <em>Fit {l.score}</em>
                     {l.name}
                   </button>
+                  {Boolean(l.identityConflict) && (
+                    <em>Competing identity · Review required</em>
+                  )}
                   <p>{l.reason}</p>
-                  <small>{l.domain}</small>
+                  <small>
+                    {l.domain}
+                    {l.sourceUrl ? ` · ${l.sourceUrl}` : ""}
+                    {l.observedAt ? ` · ${String(l.observedAt)}` : ""}
+                  </small>
                 </div>
                 {owner && (
                   <div className="row">
@@ -262,6 +271,10 @@ export function Leads({ view, data, go, open, save }: Page & { view: string }) {
 }
 export function Outreach({ data, open }: Page) {
   const list = data.campaigns;
+  const appointments = useQuery({
+    queryKey: ["appointments"],
+    queryFn: () => api("appointments"),
+  });
   return (
     <>
       <Metrics
@@ -313,7 +326,14 @@ export function Outreach({ data, open }: Page) {
                   "Archived"}
               </span>
               <span>
-                {c.channel === "email" ? <Mail /> : <Linkedin />} {c.channel}
+                {c.channel === "email" ? (
+                  <Mail />
+                ) : c.channel === "whatsapp" ? (
+                  <MessageCircle />
+                ) : (
+                  <Linkedin />
+                )}{" "}
+                {c.channel}
               </span>
               <span>{c.sent} / 3</span>
               <span>
@@ -329,6 +349,39 @@ export function Outreach({ data, open }: Page) {
             </button>
           );
         })}
+      </section>
+      <section>
+        <h2>
+          <CalendarClock /> Calendar appointments
+        </h2>
+        {appointments.isPending ? (
+          <p className="waiting">Loading appointments…</p>
+        ) : !appointments.data?.length ? (
+          <p className="muted">
+            No appointments scheduled yet. Book or reconcile meetings via{" "}
+            <code>POST /api/v1/appointments</code>.
+          </p>
+        ) : (
+          <ul>
+            {appointments.data.map((a: Row) => (
+              <li key={a.id} className="line">
+                <span>
+                  <strong>{a.title}</strong> · {a.person}
+                  {a.companyName ? ` (${a.companyName})` : ""} ·{" "}
+                  {new Date(a.scheduledAt).toLocaleString("en-GB", {
+                    timeZone: a.zone || data.user.zone,
+                  })}
+                </span>
+                <em>
+                  {a.status}
+                  {a.rescheduleCount > 0
+                    ? ` (rescheduled ×${a.rescheduleCount})`
+                    : ""}
+                </em>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </>
   );
@@ -354,7 +407,7 @@ export function Profile({ item: c, data, open, save }: Page & { item: Row }) {
         <summary>Source excerpt</summary>
         <p>{ref.excerpt}</p>
         <a href={ref.url} target="_blank" rel="noreferrer">
-          {ref.observed} · {ref.url}
+          {ref.observedAt || ref.observed} · {ref.url}
         </a>
       </details>
     ) : null;
@@ -474,7 +527,11 @@ export function Profile({ item: c, data, open, save }: Page & { item: Row }) {
                   {list.length
                     ? list.map((f) => (
                         <div key={f.id}>
-                          {f.detail}
+                          {f.detail}{" "}
+                          <small>
+                            ({f.confidence ?? 80}% confidence
+                            {f.manualOverride ? " · Manual override" : ""})
+                          </small>
                           {evidence(f.evidenceId)}
                         </div>
                       ))

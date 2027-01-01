@@ -1,7 +1,7 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "Astra",
+    "title": "CI360Degrees Marketing Automation",
     "version": "1.0.0"
   },
   "components": {
@@ -2071,6 +2071,774 @@
           },
           "422": {
             "description": "Validation error"
+          }
+        }
+      }
+    },
+    "/intake/forms": {
+      "post": {
+        "summary": "POST /intake/forms",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "eventId": "sample-form-0042",
+                "formId": "agency-quote",
+                "occurredAt": "2026-12-01T09:00:00Z",
+                "contact": {
+                  "email": "alex@example.test"
+                },
+                "service": "website",
+                "purpose": "respond_to_quote",
+                "marketingOptIn": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Durable enquiry committed"
+          },
+          "200": {
+            "description": "Idempotent replay of existing event"
+          },
+          "401": {
+            "description": "Invalid intake credentials"
+          },
+          "403": {
+            "description": "Conflicting workspace ID"
+          },
+          "404": {
+            "description": "Unknown form for authenticated binding"
+          },
+          "409": {
+            "description": "Conflicting payload quarantined"
+          },
+          "422": {
+            "description": "Validation error"
+          }
+        }
+      }
+    },
+    "/api/v1/enquiries": {
+      "get": {
+        "summary": "GET enquiries",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace enquiries, history, outbox and quarantine summary"
+          }
+        }
+      }
+    },
+    "/api/v1/enquiries/export": {
+      "get": {
+        "summary": "GET enquiries/export",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner-only workspace enquiry export"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/v1/enquiries/{id}": {
+      "get": {
+        "summary": "GET enquiries/:id",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Single enquiry with history and outbox"
+          },
+          "404": {
+            "description": "Not found in active workspace"
+          }
+        }
+      }
+    },
+    "/api/v1/enquiries/{id}/withdraw": {
+      "post": {
+        "summary": "POST enquiries/:id/withdraw",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enquiry withdrawn and pending outbox cancelled"
+          }
+        }
+      }
+    },
+    "/api/v1/intake-bindings": {
+      "get": {
+        "summary": "GET intake-bindings",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace form bindings without secrets"
+          }
+        }
+      },
+      "post": {
+        "summary": "POST intake-bindings",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Created binding and one-time bearer token"
+          }
+        }
+      }
+    },
+    "/api/v1/intake-bindings/{id}/revoke": {
+      "post": {
+        "summary": "POST intake-bindings/:id/revoke",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Binding revoked"
+          }
+        }
+      }
+    },
+    "/api/v1/routing-rules": {
+      "get": {
+        "summary": "GET routing-rules",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace business hours, SLA deadline and rep capacity rules"
+          }
+        }
+      },
+      "post": {
+        "summary": "POST routing-rules",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated routing rules"
+          }
+        }
+      }
+    },
+    "/api/v1/enquiries/escalate": {
+      "post": {
+        "summary": "POST enquiries/escalate",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Overdue enquiries escalated once per deadline"
+          }
+        }
+      }
+    },
+    "/api/v1/suppressions": {
+      "post": {
+        "summary": "POST suppressions",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recorded suppression digest and cancelled queued promotions"
+          }
+        }
+      }
+    },
+    "/intake/google-ads": {
+      "post": {
+        "summary": "POST /intake/google-ads",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Google Ads lead persisted"
+          },
+          "200": {
+            "description": "Idempotent replay"
+          },
+          "409": {
+            "description": "Conflicting payload quarantined"
+          },
+          "503": {
+            "description": "Connector paused"
+          }
+        }
+      }
+    },
+    "/intake/meta-leads": {
+      "post": {
+        "summary": "POST /intake/meta-leads",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Meta Lead Ads lead persisted"
+          },
+          "200": {
+            "description": "Idempotent replay"
+          },
+          "409": {
+            "description": "Conflicting payload quarantined"
+          },
+          "503": {
+            "description": "Connector paused"
+          }
+        }
+      }
+    },
+    "/intake/website-tagged": {
+      "post": {
+        "summary": "POST /intake/website-tagged",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Tagged website enquiry persisted separately"
+          },
+          "200": {
+            "description": "Idempotent replay"
+          }
+        }
+      }
+    },
+    "/api/v1/connectors": {
+      "get": {
+        "summary": "GET connectors",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace connectors, health status and form mappings"
+          }
+        }
+      },
+      "post": {
+        "summary": "POST connectors",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Created or reconnected connector with one-time token"
+          }
+        }
+      }
+    },
+    "/api/v1/connectors/{id}/pause": {
+      "post": {
+        "summary": "POST connectors/:id/pause",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connector paused"
+          }
+        }
+      }
+    },
+    "/api/v1/connectors/forms": {
+      "post": {
+        "summary": "POST connectors/forms",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Form mapping saved"
+          }
+        }
+      }
+    },
+    "/api/v1/facts/{id}": {
+      "patch": {
+        "summary": "PATCH facts/:id",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Manual fact correction saved and protected from research overwrite"
+          }
+        }
+      }
+    },
+    "/api/v1/leads/{id}/sources": {
+      "get": {
+        "summary": "GET leads/:id/sources",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All deduplicated research sources and timestamps for a lead"
+          }
+        }
+      }
+    },
+    "/api/v1/enquiries/{id}/qualify": {
+      "post": {
+        "summary": "POST enquiries/:id/qualify",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Qualification score recorded; genuine inbound enquiry stays visible regardless of score"
+          }
+        }
+      }
+    },
+    "/api/v1/campaigns/whatsapp": {
+      "post": {
+        "summary": "POST campaigns/whatsapp",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Created eligible WhatsApp Business sequence draft"
+          }
+        }
+      }
+    },
+    "/api/v1/campaigns/{id}/versions": {
+      "get": {
+        "summary": "GET campaigns/:id/versions",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Draft and approval version history"
+          }
+        }
+      }
+    },
+    "/api/v1/appointments": {
+      "get": {
+        "summary": "GET appointments",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace calendar appointments"
+          }
+        }
+      },
+      "post": {
+        "summary": "POST appointments",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Idempotent calendar booking created or matched by bookingId"
+          }
+        }
+      }
+    },
+    "/api/v1/appointments/{id}/reschedule": {
+      "patch": {
+        "summary": "PATCH appointments/:id/reschedule",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Appointment rescheduled"
+          }
+        }
+      }
+    },
+    "/api/v1/appointments/{id}/cancel": {
+      "post": {
+        "summary": "POST appointments/:id/cancel",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Appointment cancelled"
+          }
+        }
+      }
+    },
+    "/api/v1/delivery": {
+      "get": {
+        "summary": "GET delivery",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace quotes, projects, kickoffs and draft invoices"
+          }
+        }
+      }
+    },
+    "/api/v1/quotes": {
+      "post": {
+        "summary": "POST quotes",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Versioned quote created with discount authority check"
+          }
+        }
+      }
+    },
+    "/api/v1/quotes/{id}/approve-discount": {
+      "post": {
+        "summary": "POST quotes/:id/approve-discount",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner approved discount authority"
+          }
+        }
+      }
+    },
+    "/api/v1/quotes/{id}/accept": {
+      "post": {
+        "summary": "POST quotes/:id/accept",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Idempotent quote acceptance creating one project, one kickoff and one draft invoice"
+          }
+        }
+      }
+    },
+    "/api/v1/invoices/{id}/approve-billing": {
+      "post": {
+        "summary": "POST invoices/:id/approve-billing",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner approved draft invoice for billing"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/approve-controls": {
+      "post": {
+        "summary": "POST projects/:id/approve-controls",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner approved publication or ad spend controls"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/attribution": {
+      "get": {
+        "summary": "GET reports/attribution",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reconciled attribution metrics, missing data and role-limited details"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/snapshots": {
+      "post": {
+        "summary": "POST reports/snapshots",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Frozen reporting period snapshot created"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/snapshots/{id}": {
+      "get": {
+        "summary": "GET reports/snapshots/:id",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace-scoped frozen snapshot"
+          },
+          "404": {
+            "description": "Not found in active workspace"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/snapshots/{id}/approve": {
+      "post": {
+        "summary": "POST reports/snapshots/:id/approve",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner approved frozen snapshot for sharing"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/export": {
+      "get": {
+        "summary": "GET reports/export",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner-only workspace report export"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/v1/invoices/{id}/receipts": {
+      "post": {
+        "summary": "POST invoices/:id/receipts",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Idempotent payment receipt recorded"
+          }
+        }
+      }
+    },
+    "/intake/linkedin-leads": {
+      "post": {
+        "summary": "POST /intake/linkedin-leads",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "LinkedIn Lead Sync enquiry persisted"
+          },
+          "200": {
+            "description": "Idempotent replay"
+          },
+          "503": {
+            "description": "Connector paused"
+          }
+        }
+      }
+    },
+    "/intake/qr-event": {
+      "post": {
+        "summary": "POST /intake/qr-event",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "QR event lead persisted"
+          },
+          "200": {
+            "description": "Idempotent replay"
+          },
+          "503": {
+            "description": "Connector paused"
+          }
+        }
+      }
+    },
+    "/api/v1/enquiries/import": {
+      "post": {
+        "summary": "POST enquiries/import",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved batch import / manual fallback processed with idempotency and suppression checks"
+          }
+        }
+      }
+    },
+    "/api/v1/channels/catalog": {
+      "get": {
+        "summary": "GET channels/catalog",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Eligible channel catalog marking fixture-verified vs unavailable integrations, permissions, revocation and manual fallbacks"
+          }
+        }
+      }
+    },
+    "/api/v1/ops/status": {
+      "get": {
+        "summary": "GET ops/status",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner-only operational monitoring summary (pending sends, stale worker leases, paused connectors, quarantine counts)"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/v1/ops/reconcile-pending": {
+      "post": {
+        "summary": "POST ops/reconcile-pending",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Holds in-flight sending campaigns as uncertain for provider reconciliation before restart"
           }
         }
       }

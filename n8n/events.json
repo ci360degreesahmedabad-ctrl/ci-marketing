@@ -1,5 +1,5 @@
 {
-  "name": "Astra events",
+  "name": "CI360Degrees Marketing Automation events",
   "active": false,
   "settings": {
     "executionOrder": "v1",
@@ -31,7 +31,7 @@
     },
     {
       "id": "post",
-      "name": "Astra API",
+      "name": "CI360Degrees API",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -51,7 +51,7 @@
       "credentials": {
         "httpHeaderAuth": {
           "id": "CONFIGURE_events",
-          "name": "Astra events"
+          "name": "CI360Degrees Marketing Automation events"
         }
       }
     }
@@ -61,7 +61,7 @@
       "main": [
         [
           {
-            "node": "Astra API",
+            "node": "CI360Degrees API",
             "type": "main",
             "index": 0
           }

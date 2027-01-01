@@ -33,9 +33,14 @@ for (const width of [1440, 768, 390])
     };
     await page.goto("/");
     await expect(button(/Explore demo/)).toBeVisible();
+    const brand =
+      process.env.PRODUCT_NAME?.trim() || "CI360Degrees Marketing Automation";
+    await expect(page).toHaveTitle(brand + " | Prospect Desk");
+    await expect(page.locator(".auth .logo")).toHaveText(brand);
     await shot("login");
     await button(/Explore demo/).click();
     await expect(page.getByText("Active deals")).toBeVisible();
+    await expect(page.locator("aside .logo")).toHaveText(brand);
     await shot("dashboard");
     await button(/Going cold/)
       .first()
@@ -105,5 +110,42 @@ for (const width of [1440, 768, 390])
     await expect(page.getByText("No archived companies.")).toBeVisible();
     await page.getByLabel("Filter deals").selectOption("");
     await expect(page.locator("button.deal")).toHaveCount(1);
+    const nav = async (label: string) => {
+      if (width <= 1000) await button("Menu").click();
+      await page.getByRole("link", { name: label, exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: label, exact: true }).first(),
+      ).toBeVisible();
+    };
+    await nav("Enquiries");
+    await expect(
+      page.getByRole("heading", { name: /Incoming enquiries/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Form bindings" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Routing & SLA rules" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Lead connectors & health" }),
+    ).toBeVisible();
+    await shot("enquiries");
+    await nav("Delivery");
+    await expect(
+      page.getByRole("heading", { name: /Quotes & discount authority/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /Draft invoices & billing approval/ }),
+    ).toBeVisible();
+    await shot("delivery");
+    await nav("Reports");
+    await expect(
+      page.getByRole("heading", { name: /Attribution breakdown/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /Missing data & frozen snapshots/ }),
+    ).toBeVisible();
+    await shot("reports");
     expect(errors).toEqual([]);
   });

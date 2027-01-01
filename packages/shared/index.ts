@@ -1,4 +1,5 @@
 import { z } from "zod";
+export const defaultProductName = "CI360Degrees Marketing Automation";
 export const stages = [
   "Suspect",
   "Prospect",
@@ -149,3 +150,422 @@ export const qualify = (auto: boolean, score: number, min = 85) =>
   auto && score >= min;
 export const next = (sent: number, at = new Date()) =>
   sent >= 3 ? null : new Date(+at + (sent === 1 ? 3 : 4) * 86400000);
+export const enquiryPurposes = [
+  "respond_to_quote",
+  "consultation",
+  "demo_request",
+  "support",
+  "general_enquiry",
+] as const;
+export const formIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[a-zA-Z0-9._-]+$/, "Use letters, numbers, dots, hyphens or underscores");
+export const intakeBinding = z.object({
+  formId: formIdSchema,
+  label: name,
+  defaultRepId: z.uuid().or(z.literal("")).nullish(),
+});
+export const firstPartyEnquiry = z.object({
+  eventId: z.string().trim().min(1).max(160),
+  formId: formIdSchema,
+  occurredAt: z.iso.datetime(),
+  contact: z
+    .object({
+      email: z
+        .email()
+        .max(254)
+        .transform((v) => v.trim().toLowerCase())
+        .or(z.literal(""))
+        .optional(),
+      name: z.string().trim().max(130).optional(),
+      phone: z.string().trim().max(50).optional(),
+      company: z.string().trim().max(130).optional(),
+    })
+    .refine(
+      (c) => Boolean(c.email || c.phone),
+      "Provide a contact email or phone",
+    ),
+  service: z.string().trim().min(1).max(100),
+  purpose: z.enum(enquiryPurposes),
+  marketingOptIn: z.boolean().default(false),
+});
+export type FirstPartyEnquiry = z.infer<typeof firstPartyEnquiry>;
+export const routingRuleSchema = z
+  .object({
+    zone,
+    workStart: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM"),
+    workEnd: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM"),
+    workDays: z
+      .string()
+      .trim()
+      .regex(/^[1-7](,[1-7])*$/, "Use comma-separated weekdays 1-7"),
+    slaMinutes: z.coerce.number().int().min(5).max(10080),
+    repCapacity: z.coerce.number().int().min(1).max(500),
+    fallbackQueueName: name.max(100).default("Unassigned Fallback Queue"),
+  })
+  .refine((r) => r.workEnd > r.workStart, "workEnd must be after workStart");
+export type RoutingRule = z.infer<typeof routingRuleSchema>;
+
+function parseHHMM(hhmm: string) {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+}
+function localParts(at: Date, tz: string) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(at);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
+  const map: Record<string, number> = {
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+    Sun: 7,
+  };
+  return {
+    weekday: map[get("weekday")] || 1,
+    minutes: Number(get("hour")) * 60 + Number(get("minute")),
+  };
+}
+export function computeBusinessDeadline(
+  from: Date,
+  slaMinutes: number,
+  rule: Pick<RoutingRule, "zone" | "workStart" | "workEnd" | "workDays">,
+): Date {
+  const startMin = parseHHMM(rule.workStart);
+  const endMin = parseHHMM(rule.workEnd);
+  const days = new Set(rule.workDays.split(",").map(Number));
+  let cur = new Date(Math.ceil(+from / 60000) * 60000);
+  let remaining = Math.max(1, Math.floor(slaMinutes));
+  for (let guard = 0; guard < 1000 && remaining > 0; guard++) {
+    const lp = localParts(cur, rule.zone);
+    if (!days.has(lp.weekday) || lp.minutes >= endMin) {
+      // Jump to next day's approximate midnight + 1 min or step forward by hours until next day
+      const minsLeftToday = 1440 - lp.minutes;
+      cur = new Date(+cur + minsLeftToday * 60000);
+      continue;
+    }
+    if (lp.minutes < startMin) {
+      cur = new Date(+cur + (startMin - lp.minutes) * 60000);
+      continue;
+    }
+    const available = endMin - lp.minutes;
+    const take = Math.min(remaining, available);
+    cur = new Date(+cur + take * 60000);
+    remaining -= take;
+  }
+  return cur;
+}
+export const adapterConnectors = [
+  "google_ads",
+  "meta_lead_ads",
+  "tagged_website",
+  "linkedin_lead_sync",
+  "qr_event",
+] as const;
+export type AdapterConnector = (typeof adapterConnectors)[number];
+export const connectorCreateSchema = z.object({
+  connector: z.enum(adapterConnectors),
+  label: name,
+});
+export const connectorFormMapSchema = z.object({
+  connector: z.enum(adapterConnectors),
+  externalFormId: formIdSchema.max(120),
+  service: z.string().trim().min(1).max(100),
+  purpose: z.enum(enquiryPurposes).default("respond_to_quote"),
+  defaultRepId: z.uuid().or(z.literal("")).nullish(),
+});
+export const googleAdsLeadSchema = z.object({
+  lead_id: z.string().trim().min(1).max(160),
+  form_id: formIdSchema.max(120),
+  occurred_at: z.iso.datetime().optional(),
+  is_test: z.boolean().optional(),
+  gcl_id: z.string().trim().max(120).optional(),
+  campaign_id: z.string().trim().max(120).optional(),
+  marketing_opt_in: z.boolean().default(false),
+  user_column_data: z
+    .array(
+      z.object({
+        column_id: z.string().trim().min(1).max(80),
+        string_value: z.string().trim().max(254),
+      }),
+    )
+    .min(1)
+    .max(30),
+});
+export const metaLeadSchema = z.object({
+  leadgen_id: z.string().trim().min(1).max(160),
+  form_id: formIdSchema.max(120),
+  platform: z.enum(["facebook", "instagram"]).default("facebook"),
+  created_time: z.union([z.iso.datetime(), z.number().int().positive()]),
+  campaign_id: z.string().trim().max(120).optional(),
+  ad_id: z.string().trim().max(120).optional(),
+  marketing_opt_in: z.boolean().default(false),
+  field_data: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(80),
+        values: z.array(z.string().trim().max(254)).min(1).max(5),
+      }),
+    )
+    .min(1)
+    .max(30),
+});
+export const taggedWebsiteEnquirySchema = firstPartyEnquiry.extend({
+  utmSource: z.string().trim().min(1).max(80),
+  utmMedium: z.string().trim().max(80).optional(),
+  utmCampaign: z.string().trim().max(120).optional(),
+  sourceTag: z.string().trim().max(120).optional(),
+});
+export const appointmentSchema = z.object({
+  bookingId: z.string().trim().min(1).max(120),
+  contactId: z.uuid(),
+  title: name.max(180),
+  scheduledAt: z.iso.datetime(),
+  zone: zone.default("UTC"),
+});
+export const rescheduleSchema = z.object({
+  scheduledAt: z.iso.datetime(),
+  zone: zone.optional(),
+  version: z.coerce.number().int().min(1),
+});
+export const serviceLines = [
+  "design",
+  "web",
+  "advertising",
+  "seo",
+  "social",
+  "video",
+  "print",
+  "retention",
+] as const;
+export type ServiceLine = (typeof serviceLines)[number];
+export const quoteSchema = z.object({
+  companyId: z.uuid(),
+  quoteNumber: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/^[a-zA-Z0-9._-]+$/),
+  serviceLine: z.enum(serviceLines),
+  subtotal: z.coerce.number().positive().max(999999999999),
+  discountPct: z.coerce.number().min(0).max(50).default(0),
+  currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/)
+    .default("INR"),
+  scopeSummary: z.string().trim().min(5).max(3000),
+});
+export const quoteAcceptSchema = z.object({
+  eventId: z.string().trim().min(1).max(160),
+  acceptedBy: name,
+  method: z.enum(["esign", "email_confirmation", "po"]).default("esign"),
+  acceptedAt: z.iso.datetime(),
+});
+const briefTemplates: Record<
+  ServiceLine,
+  { deliverables: string[]; approvalGates: string[] }
+> = {
+  design: {
+    deliverables: ["Brand moodboard", "Design system kit", "Final print/digital assets"],
+    approvalGates: ["Concept sign-off", "Final asset publication approval"],
+  },
+  web: {
+    deliverables: ["Information architecture", "Responsive UI build", "QA & staging deployment"],
+    approvalGates: ["Staging sign-off", "Production launch approval"],
+  },
+  advertising: {
+    deliverables: ["Channel media plan", "Ad creative set", "Conversion tracking setup"],
+    approvalGates: ["Creative approval", "Ad spend budget approval"],
+  },
+  seo: {
+    deliverables: ["Technical audit", "Keyword & content plan", "On-page optimization"],
+    approvalGates: ["Content publication approval"],
+  },
+  social: {
+    deliverables: ["Content calendar", "Creative posts & reels", "Community moderation guide"],
+    approvalGates: ["Calendar & post publication approval"],
+  },
+  video: {
+    deliverables: ["Script & storyboard", "Production cut", "Final graded exports"],
+    approvalGates: ["Script approval", "Final cut publication approval"],
+  },
+  print: {
+    deliverables: ["Print-ready layouts", "CMYK preflight proofs", "Vendor spec sheet"],
+    approvalGates: ["Print proof & spend approval"],
+  },
+  retention: {
+    deliverables: ["Lifecycle journey map", "Approved email/WhatsApp templates", "KPI review cadence"],
+    approvalGates: ["Template & audience permission approval"],
+  },
+};
+export function buildScopedBrief(
+  serviceLine: ServiceLine,
+  companyName: string,
+  scopeSummary: string,
+) {
+  const tpl = briefTemplates[serviceLine];
+  return {
+    serviceLine,
+    client: companyName,
+    scopeSummary,
+    deliverables: tpl.deliverables,
+    approvalGates: tpl.approvalGates,
+  };
+}
+export const attributionRules = ["first_touch", "last_touch"] as const;
+export const reportSnapshotSchema = z.object({
+  periodStart: z.iso.date(),
+  periodEnd: z.iso.date(),
+  attributionRule: z.enum(attributionRules).default("first_touch"),
+});
+export const paymentReceiptSchema = z.object({
+  receiptKey: z.string().trim().min(1).max(160),
+  amount: z.coerce.number().positive().max(999999999999),
+  currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/)
+    .default("INR"),
+  receivedAt: z.iso.datetime(),
+});
+export const linkedinLeadSchema = z.object({
+  leadId: z.string().trim().min(1).max(160),
+  formId: formIdSchema.max(120),
+  submittedAt: z.iso.datetime(),
+  campaignId: z.string().trim().max(120).optional(),
+  marketingOptIn: z.boolean().default(false),
+  answers: z
+    .array(
+      z.object({
+        questionId: z.string().trim().min(1).max(80),
+        answerValue: z.string().trim().max(254),
+      }),
+    )
+    .min(1)
+    .max(30),
+});
+export const qrEventLeadSchema = z.object({
+  eventId: z.string().trim().min(1).max(160),
+  qrCampaignId: formIdSchema.max(120),
+  scannedAt: z.iso.datetime(),
+  venue: z.string().trim().max(120).optional(),
+  contact: firstPartyEnquiry.shape.contact,
+  purpose: z.enum(enquiryPurposes).default("respond_to_quote"),
+  marketingOptIn: z.boolean().default(false),
+});
+export const approvedImportSchema = z.object({
+  sourceName: name.max(100),
+  permissionBasis: z.string().trim().min(5).max(200),
+  rows: z
+    .array(
+      z.object({
+        eventId: z.string().trim().min(1).max(160),
+        occurredAt: z.iso.datetime(),
+        contact: firstPartyEnquiry.shape.contact,
+        service: z.string().trim().min(1).max(100),
+        purpose: z.enum(enquiryPurposes).default("respond_to_quote"),
+        marketingOptIn: z.boolean().default(false),
+        utmSource: z.string().trim().max(80).optional(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+export const channelCatalog = [
+  {
+    id: "linkedin_lead_sync",
+    name: "LinkedIn Lead Sync",
+    availability: "fixture_verified",
+    endpoint: "POST /intake/linkedin-leads",
+    requiredPermission:
+      "LinkedIn Marketing Developer Platform Lead Sync (r_marketing_leadgen_automation) + client org authorization",
+    revocationBehavior:
+      "Revoked token pauses only linkedin_lead_sync (paused_auth -> 503); other connectors unaffected",
+    manualFallback: "POST /api/v1/enquiries/import (approved batch import)",
+  },
+  {
+    id: "qr_event",
+    name: "QR Event Capture",
+    availability: "fixture_verified",
+    endpoint: "POST /intake/qr-event",
+    requiredPermission:
+      "Explicit attendee opt-in notice at QR booth/event + workspace form mapping",
+    revocationBehavior:
+      "Revoked token pauses only qr_event (paused_auth -> 503); other connectors unaffected",
+    manualFallback: "POST /api/v1/enquiries/import (approved batch import)",
+  },
+  {
+    id: "approved_import",
+    name: "Approved Manual / Batch Import",
+    availability: "fixture_verified",
+    endpoint: "POST /api/v1/enquiries/import",
+    requiredPermission:
+      "Workspace owner/editor documented permissionBasis + suppression enforcement",
+    revocationBehavior: "Role revocation immediately blocks import access",
+    manualFallback: "Direct manual entry in CRM",
+  },
+  {
+    id: "organic_social_inbox",
+    name: "Organic Social Inboxes",
+    availability: "unavailable",
+    endpoint: null,
+    requiredPermission:
+      "Platform-specific inbox webhook approval (Meta/LinkedIn/X) — not enabled",
+    revocationBehavior: "N/A until enabled",
+    manualFallback: "POST /api/v1/enquiries/import (approved batch import)",
+  },
+  {
+    id: "youtube_referrals",
+    name: "YouTube Referrals",
+    availability: "unavailable",
+    endpoint: null,
+    requiredPermission:
+      "Use tagged website UTM landing pages (POST /intake/website-tagged) — direct API unavailable",
+    revocationBehavior: "N/A until enabled",
+    manualFallback: "POST /intake/website-tagged or POST /api/v1/enquiries/import",
+  },
+  {
+    id: "opt_in_chat",
+    name: "Opt-in Website Chat",
+    availability: "unavailable",
+    endpoint: null,
+    requiredPermission:
+      "Authorized chat vendor webhook with explicit consent capture — not enabled",
+    revocationBehavior: "N/A until enabled",
+    manualFallback: "POST /intake/forms or POST /api/v1/enquiries/import",
+  },
+  {
+    id: "regional_ad_platforms",
+    name: "Permitted Regional Ad Platforms",
+    availability: "unavailable",
+    endpoint: null,
+    requiredPermission:
+      "Client-authorized regional ad API agreement — not enabled",
+    revocationBehavior: "N/A until enabled",
+    manualFallback: "POST /api/v1/enquiries/import (approved batch import)",
+  },
+  {
+    id: "business_portals",
+    name: "Licensed Business Portals",
+    availability: "unavailable",
+    endpoint: null,
+    requiredPermission:
+      "Licensed B2B portal feed contract — not enabled (no scraping permitted)",
+    revocationBehavior: "N/A until enabled",
+    manualFallback: "POST /api/v1/enquiries/import (approved batch import)",
+  },
+] as const;

@@ -33,7 +33,15 @@ import {
   superAdmin,
   workspaceLock,
 } from "./auth";
+import { adaptersCrm } from "./adapters";
+import { deliveryCrm } from "./delivery";
+import { intakeCrm } from "./intake";
+import { reportsCrm } from "./reports";
 export const crm = Router();
+crm.use(intakeCrm);
+crm.use(adaptersCrm);
+crm.use(deliveryCrm);
+crm.use(reportsCrm);
 export const version = z.number().int().positive();
 type Write = (s: Scope, u: Row, b: Row, key: string) => Promise<unknown>;
 export function write(
@@ -425,9 +433,73 @@ crm.get("/privacy", async (req, res) => {
     "steps",
     "audit",
     "suppressions",
+    "enquiries",
+    "intake_outbox",
+    "intake_quarantine",
+    "enquiry_history",
+    "consent_history",
+    "routing_rules",
+    "enquiry_escalations",
+    "connector_form_maps",
+    "candidate_sources",
+    "draft_versions",
+    "appointments",
+    "quotes",
+    "projects",
+    "project_kickoffs",
+    "draft_invoices",
+    "report_snapshots",
+    "payment_receipts",
   ])
     out[t] = await s.list("SELECT * FROM " + t + " WHERE w=?");
+  out.intake_bindings = await s.list(
+    "SELECT id,connector,formId,label,defaultRepId,active,created,version FROM intake_bindings WHERE w=?",
+  );
+  out.connector_accounts = await s.list(
+    "SELECT id,connector,label,status,healthMessage,lastCursor,lastSyncAt,lastErrorAt,created,version FROM connector_accounts WHERE w=?",
+  );
+  await s.audit("privacy.export", req.user.w, req.user.id);
   res.json(out);
+});
+crm.get("/ops/status", async (req, res) => {
+  owner(req.user);
+  const s = scope(req.user.w);
+  const [
+    pendingRow,
+    uncertainRow,
+    staleJobsRow,
+    staleOutboxRow,
+    pausedConnRow,
+    quarantineRow,
+  ] = await Promise.all([
+    s.first("SELECT COUNT(*) n FROM campaigns WHERE w=? AND status='sending'"),
+    s.first("SELECT COUNT(*) n FROM campaigns WHERE w=? AND status='uncertain'"),
+    s.first(
+      "SELECT COUNT(*) n FROM jobs WHERE w=? AND status='running' AND leaseUntil<UTC_TIMESTAMP()",
+    ),
+    s.first(
+      "SELECT COUNT(*) n FROM intake_outbox WHERE w=? AND status='processing' AND leaseUntil<UTC_TIMESTAMP()",
+    ),
+    s.first(
+      "SELECT COUNT(*) n FROM connector_accounts WHERE w=? AND status!='active'",
+    ),
+    s.first("SELECT COUNT(*) n FROM intake_quarantine WHERE w=?"),
+  ]);
+  res.json({
+    ok: true,
+    pendingSends: Number(pendingRow?.n || 0),
+    uncertainSends: Number(uncertainRow?.n || 0),
+    staleJobLeases: Number(staleJobsRow?.n || 0),
+    staleOutboxLeases: Number(staleOutboxRow?.n || 0),
+    pausedConnectors: Number(pausedConnRow?.n || 0),
+    quarantinedEvents: Number(quarantineRow?.n || 0),
+    retentionDays: req.user.retentionDays,
+  });
+});
+crm.post("/ops/reconcile-pending", async (req, res) => {
+  owner(req.user);
+  const { reconcilePendingSends } = await import("./outreach");
+  res.json(await reconcilePendingSends(req.user.w));
 });
 write("/contacts/:id/erase", async (s, u, _b, k) => {
   owner(u);
@@ -450,6 +522,10 @@ write("/contacts/:id/erase", async (s, u, _b, k) => {
   );
   await s.exec(
     "UPDATE campaigns SET recipient='[erased]',status='stopped',nextAt=NULL WHERE w=? AND contactId=?",
+    [k],
+  );
+  await s.exec(
+    "UPDATE enquiries SET contactName='[erased]',contactEmail='',contactPhone='' WHERE w=? AND contactId=?",
     [k],
   );
   if (c.evidenceId)

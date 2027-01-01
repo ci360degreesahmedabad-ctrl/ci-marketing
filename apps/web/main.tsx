@@ -26,6 +26,9 @@ import {
   Plus,
   MessageCircle,
   Settings,
+  Inbox,
+  Briefcase,
+  BarChart3,
 } from "lucide-react";
 import { day } from "../../packages/shared/index";
 import {
@@ -40,6 +43,9 @@ import {
 } from "./core";
 import { Sales, Library, Team } from "./sales";
 import { Leads, Outreach } from "./leads";
+import { Enquiries } from "./enquiries";
+import { Delivery } from "./delivery";
+import { Reports } from "./reports";
 import { Forms } from "./forms";
 import "@fontsource-variable/inter";
 import "./style.css";
@@ -54,6 +60,9 @@ const routes = [
   ["team", "Team", Users],
   ["leads", "AI leads", Sparkles],
   ["outreach", "Outreach", Send],
+  ["enquiries", "Enquiries", Inbox],
+  ["delivery", "Delivery", Briefcase],
+  ["reports", "Reports", BarChart3],
 ] as const;
 const tables = [
   "dashboard",
@@ -88,6 +97,15 @@ const affected: Record<string, string[]> = {
   prices: ["prices"],
   reps: ["reps", "dashboard"],
   team: ["team"],
+  enquiries: [],
+  "intake-bindings": [],
+  "routing-rules": [],
+  suppressions: [],
+  connectors: [],
+  quotes: [],
+  projects: [],
+  invoices: [],
+  reports: [],
 };
 async function load() {
   const config = await api("auth/config");
@@ -175,6 +193,22 @@ function App() {
       }
       if (p.startsWith("companies"))
         void client.invalidateQueries({ queryKey: ["archived"] });
+      if (
+        p.startsWith("quotes") ||
+        p.startsWith("projects") ||
+        p.startsWith("invoices")
+      )
+        void client.invalidateQueries({ queryKey: ["delivery"] });
+      if (p.startsWith("reports") || p.startsWith("invoices"))
+        void client.invalidateQueries({ queryKey: ["reports"] });
+      if (
+        p.startsWith("enquiries") ||
+        p.startsWith("intake-bindings") ||
+        p.startsWith("routing-rules") ||
+        p.startsWith("suppressions") ||
+        p.startsWith("connectors")
+      )
+        void client.invalidateQueries({ queryKey: ["enquiries"] });
       show(null);
       tell("Saved");
       if (after) after(out);
@@ -204,6 +238,9 @@ function App() {
     "Assignments, workspace access and service pricing.",
     "Find companies that match your brief and review them before adding them to your pipeline.",
     "Personalized email and LinkedIn sequences for decision makers.",
+    "First-party client enquiries, consent evidence, assignments and form bindings.",
+    "Quote versions, discount authority, idempotent order handoff and approval-controlled delivery.",
+    "Reconciled attribution, missing data flags and owner-approved client reporting snapshots.",
   ];
   const index = Math.max(
     0,
@@ -409,8 +446,14 @@ function App() {
             <Team {...props} can={can} owner={owner} />
           ) : index === 5 ? (
             <Leads {...props} view={tab} />
-          ) : (
+          ) : index === 6 ? (
             <Outreach {...props} />
+          ) : index === 7 ? (
+            <Enquiries {...props} can={can} owner={owner} />
+          ) : index === 8 ? (
+            <Delivery {...props} can={can} owner={owner} />
+          ) : (
+            <Reports {...props} can={can} owner={owner} />
           )}
         </div>
       </main>
