@@ -4,6 +4,7 @@ import { BookOpen, Plus, Radio, RefreshCw, SquarePen } from "lucide-react";
 import {
   salesSkillCategories,
   sellbirdEventTypes,
+  teamFollowupChannels,
 } from "../../packages/shared/index";
 import { api, type Page, type Row } from "./core";
 
@@ -74,6 +75,12 @@ export function SellbirdPanel({
   const [simNote, setSimNote] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
 
+  const [followupTarget, setFollowupTarget] = useState<FeedRow | null>(null);
+  const [fuChannel, setFuChannel] =
+    useState<(typeof teamFollowupChannels)[number]>("call");
+  const [fuOutcome, setFuOutcome] = useState("");
+  const [fuNextDate, setFuNextDate] = useState("");
+
   const [editing, setEditing] = useState<SkillRow | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editScope, setEditScope] = useState("");
@@ -121,6 +128,32 @@ export function SellbirdPanel({
             ? `Triggered via n8n: ${String(inner.summary)}`
             : `Triggered ${eventType} via n8n workflow.`,
         );
+        refresh();
+      },
+    );
+  }
+
+  function saveFollowup() {
+    if (!followupTarget || !fuOutcome.trim()) return;
+    setStatusMsg("");
+    save(
+      `sellbird/feed/${followupTarget.id}/followup`,
+      {
+        channel: fuChannel,
+        outcome: fuOutcome.trim(),
+        ...(fuNextDate ? { nextFollowUp: fuNextDate } : {}),
+        markReviewed: true,
+      },
+      "POST",
+      (res: Row) => {
+        setStatusMsg(
+          res.summary
+            ? `Logged: ${String(res.summary)}`
+            : "Follow-up update saved.",
+        );
+        setFollowupTarget(null);
+        setFuOutcome("");
+        setFuNextDate("");
         refresh();
       },
     );
@@ -288,6 +321,59 @@ export function SellbirdPanel({
 
             {statusMsg && <p role="status">{statusMsg}</p>}
 
+            {followupTarget && (
+              <div className="rule" style={{ paddingTop: 10, marginTop: 8 }}>
+                <p>
+                  <b>
+                    Log team follow-up for{" "}
+                    {followupTarget.companyName ||
+                      followupTarget.personName ||
+                      "lead"}
+                  </b>
+                </p>
+                <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+                  <select
+                    aria-label="Follow-up channel"
+                    value={fuChannel}
+                    onChange={(e) =>
+                      setFuChannel(
+                        e.target.value as (typeof teamFollowupChannels)[number],
+                      )
+                    }
+                  >
+                    {teamFollowupChannels.map((ch) => (
+                      <option key={ch} value={ch}>
+                        {ch === "whatsapp"
+                          ? "WhatsApp"
+                          : ch.charAt(0).toUpperCase() + ch.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label="Follow-up outcome"
+                    placeholder="Call / WhatsApp / Email update..."
+                    value={fuOutcome}
+                    onChange={(e) => setFuOutcome(e.target.value)}
+                  />
+                  <input
+                    aria-label="Next follow-up date"
+                    type="date"
+                    value={fuNextDate}
+                    onChange={(e) => setFuNextDate(e.target.value)}
+                  />
+                  <button type="button" onClick={saveFollowup}>
+                    Save update
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFollowupTarget(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
             {!d.feed.length ? (
               <p>
                 No feed events yet. Send a signed webhook to{" "}
@@ -308,18 +394,47 @@ export function SellbirdPanel({
                       </div>
                       <p>{ev.summary}</p>
                     </div>
-                    <small>
-                      {new Date(ev.occurredAt).toLocaleString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </small>
+                    <div className="row">
+                      <small>
+                        {new Date(ev.occurredAt).toLocaleString(undefined, {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </small>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFollowupTarget(ev);
+                          setFuOutcome("");
+                        }}
+                      >
+                        Log follow-up
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
+
+            <details style={{ marginTop: 12 }}>
+              <summary>Website enquiry webhook setup</summary>
+              <p>
+                <small>
+                  Point your website backend form handler to{" "}
+                  <code>POST {window.location.origin}/intake/forms</code>{" "}
+                  (using a Form Binding secret created under{" "}
+                  <b>Enquiries → Bindings</b>) or send signed n8n/Sellbird
+                  events to{" "}
+                  <code>
+                    POST {window.location.origin}
+                    {d.webhookPath}
+                  </code>
+                  . Keep secrets on your server — never in browser JS.
+                </small>
+              </p>
+            </details>
           </>
         )}
         {!d && <p role="status">Loading sales feed…</p>}

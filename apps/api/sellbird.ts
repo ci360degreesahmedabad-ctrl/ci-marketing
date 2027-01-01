@@ -6,6 +6,7 @@ import {
   salesSkillUpdateSchema,
   sellbirdEventSchema,
   sellbirdSimulateSchema,
+  teamFollowupSchema,
 } from "../../packages/shared/index";
 import { editor, owner, workspaceLock } from "./auth";
 import { check, id, one, Problem, scope, tx, type Row, type Scope } from "./db";
@@ -608,4 +609,104 @@ sellbirdCrm.post("/sellbird/feed/trigger-n8n", async (req, res) => {
     502,
   );
   res.status(201).json({ ok: true, via: "n8n", result: parsed });
+});
+
+sellbirdCrm.post("/sellbird/feed/:id/followup", async (req, res) => {
+  const feedId = z.uuid().parse(req.params.id);
+  const b = teamFollowupSchema.parse(req.body || {});
+  const result = await tx(async (db) => {
+    const s = scope(req.user.w, db);
+    await workspaceLock(db, req.user.w);
+    const ev = await s.get("sellbird_feed_events", feedId);
+
+    const channelLabel =
+      b.channel === "whatsapp"
+        ? "WhatsApp"
+        : b.channel.charAt(0).toUpperCase() + b.channel.slice(1);
+    const nextPart = b.nextFollowUp ? ` · Next follow-up: ${b.nextFollowUp}` : "";
+    const detail = `${channelLabel} update by ${req.user.name || "Team"}: ${b.outcome}${nextPart}`;
+
+    if (b.markReviewed && ev.needsReview) {
+      await db.execute(
+        "UPDATE sellbird_feed_events SET needsReview=0, version=version+1 WHERE w=? AND id=?",
+        [req.user.w, feedId],
+      );
+    }
+
+    if (ev.enquiryId) {
+      await s.add("enquiry_history", {
+        enquiryId: ev.enquiryId,
+        eventType: `team_${b.channel}`,
+        detail: detail.slice(0, 500),
+        actorId: req.user.id,
+      });
+      if (b.nextFollowUp) {
+        await db.execute(
+          "UPDATE enquiries SET nextAction=?, version=version+1 WHERE w=? AND id=?",
+          [
+            `Follow up via ${channelLabel} on ${b.nextFollowUp}`.slice(0, 160),
+            req.user.w,
+            ev.enquiryId,
+          ],
+        );
+      }
+    }
+
+    if (ev.companyId) {
+      await s.add("activities", {
+        kind: b.channel === "call" || b.channel === "meeting" ? b.channel : "note",
+        companyId: ev.companyId,
+        actorId: req.user.id,
+        note: detail.slice(0, 4000),
+        snapshot: JSON.stringify({
+          channel: b.channel,
+          nextFollowUp: b.nextFollowUp || null,
+          sourceFeedId: feedId,
+        }),
+      });
+      if (b.nextFollowUp) {
+        await db.execute(
+          "UPDATE tasks SET due=? WHERE w=? AND companyId=?",
+          [b.nextFollowUp, req.user.w, ev.companyId],
+        );
+      }
+    }
+
+    const rowId = id();
+    const deliveryId = `followup_${b.channel}_${rowId.slice(0, 12)}`;
+    await db.execute(
+      `INSERT INTO sellbird_feed_events
+       (w,id,deliveryId,eventType,personEmail,personName,companyName,stage,source,summary,needsReview,status,enquiryId,companyId,payloadJson,occurredAt)
+       VALUES(?,?,?,?,?,?,?,?,?,?,0,'processed',?,?,?,NOW(3))`,
+      [
+        req.user.w,
+        rowId,
+        deliveryId,
+        `followup.${b.channel}`,
+        ev.personEmail || "",
+        ev.personName || "",
+        ev.companyName || "",
+        ev.stage || "",
+        "team_update",
+        detail.slice(0, 500),
+        ev.enquiryId || null,
+        ev.companyId || null,
+        JSON.stringify({
+          channel: b.channel,
+          outcome: b.outcome,
+          nextFollowUp: b.nextFollowUp || null,
+          parentEventId: feedId,
+        }),
+      ],
+    );
+    await s.audit(`sellbird.followup.${b.channel}`, rowId, req.user.id);
+    return {
+      ok: true,
+      eventId: rowId,
+      enquiryId: ev.enquiryId || null,
+      companyId: ev.companyId || null,
+      summary: detail,
+    };
+  });
+  res.status(201).json(result);
 });

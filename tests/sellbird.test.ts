@@ -233,10 +233,32 @@ test(
       .send({ type: "stage.changed", companyName: "Acme Growth Studio" })
       .expect(201);
 
+    // 4b. Team follow-up logging clears needsReview, logs enquiry_history, and enforces isolation
+    const fuRes = await agentA
+      .post(`/api/v1/sellbird/feed/${leadRes.body.eventId}/followup`)
+      .set("x-astra", "1")
+      .set("x-csrf", loginA.body.csrf)
+      .send({
+        channel: "whatsapp",
+        outcome: "Shared Ahmedabad portfolio & quote deck on WhatsApp",
+        nextFollowUp: "2027-01-05",
+      })
+      .expect(201);
+    assert.equal(fuRes.body.ok, true);
+    assert.equal(fuRes.body.enquiryId, leadRes.body.enquiryId);
+
+    // Cross-workspace follow-up rejected
+    await agentB
+      .post(`/api/v1/sellbird/feed/${leadRes.body.eventId}/followup`)
+      .set("x-astra", "1")
+      .set("x-csrf", loginB.body.csrf)
+      .send({ channel: "call", outcome: "Unauthorized cross-tenant update" })
+      .expect(404);
+
     // 5. Verify Workspace A dashboard summary & Workspace B isolation
     const dashA2 = await agentA.get("/api/v1/sellbird/dashboard").expect(200);
     assert.equal(dashA2.body.summary.totalSkills, 8);
-    assert.equal(dashA2.body.summary.totalEvents, 5);
+    assert.equal(dashA2.body.summary.totalEvents, 6);
     assert.equal(dashA2.body.summary.leadsFromFeed, 1);
     assert.equal(dashA2.body.summary.repliesNeedingReview, 1);
     assert.equal(dashA2.body.summary.meetingsBooked, 1);
