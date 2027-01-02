@@ -181,10 +181,13 @@ export function Sales({
     <>
       {dashboard && (
         <>
-          <Discovery {...{ data, save, go, open }} />
-          <div className="grid metrics">
+          <div className="grid metrics dash-kpis">
             {items.map(([label, n, Icon, f]) => (
-              <button key={f} onClick={() => go("companies?view=" + f)}>
+              <button
+                key={f}
+                className={"kpi-card kpi-" + f}
+                onClick={() => go("companies?view=" + f)}
+              >
                 <span className="line">
                   {label}
                   <i>
@@ -195,6 +198,7 @@ export function Sales({
               </button>
             ))}
           </div>
+          <Discovery {...{ data, save, go, open }} />
           <div className="split">
             <section>
               <div className="line">
