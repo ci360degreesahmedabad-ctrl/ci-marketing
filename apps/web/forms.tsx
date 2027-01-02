@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { actions, day, stages } from "../../packages/shared/index";
+import {
+  actions,
+  companyTypes,
+  day,
+  stages,
+} from "../../packages/shared/index";
 import {
   api,
   Field,
@@ -414,15 +419,49 @@ export function Forms(props: Props) {
       return crud(
         "companies",
         <>
-          {field("name", "Company name")}
-          {field("domain", "Website domain", "text", true)}
           <div className="pair">
+            <Field
+              k="companyType"
+              label="Type"
+              value={r.companyType || "B2B"}
+              options={[...companyTypes]}
+            />
+            {field("name", "Company name")}
+          </div>
+          <div className="pair">
+            {field("sector", "Sector", "text", true)}
+            {field("city", "City", "text", true)}
+          </div>
+          <div className="pair">
+            {field("domain", "Website, starting https://", "text", true)}
+            {field("decisionMaker", "Decision maker", "text", true)}
+          </div>
+          <div className="pair">
+            {field("decisionMakerRole", "Their role", "text", true)}
+            {field("publishedEmail", "Published email", "email", true)}
+          </div>
+          <div className="pair">
+            {field("publishedPhone", "Published phone", "tel", true)}
+            {field("turnover", "Turnover, with the year", "text", true)}
+          </div>
+          <div className="pair">
+            {field("funding", "Funding", "text", true)}
+            {field("serviceToOffer", "Service to offer", "text", true)}
+          </div>
+          <div className="pair">
+            {field("monthlyFee", "Fee a month (₹)", "number", true)}
+            {field("contractMonths", "Months", "number", true)}
+          </div>
+          <div className="pair">
+            {field("firstContactOn", "First contact on", "date", true)}
             <Field
               k="stage"
               label="Stage"
-              value={r.stage}
+              value={r.stage || "Suspect"}
               options={[...stages]}
             />
+          </div>
+          <div className="pair">
             <Field
               k="repId"
               label="Owner"
@@ -430,11 +469,11 @@ export function Forms(props: Props) {
               value={r.repId}
               options={[{ id: "", name: "Unassigned" }, ...data.reps]}
             />
-          </div>
-          {price}
-          <div className="pair">
             {field("title", "Next step", "text", true)}
-            {field("due", "Due date", "date", true)}
+          </div>
+          <div className="pair">
+            {field("amount", "Amount", "number", false, r.amount || 0)}
+            {field("currency", "Currency", "text", false, r.currency || "INR")}
           </div>
           {field("presentation", "Presentation HTTPS link", "url", true)}
           {field("notes", "Notes", "area", true)}

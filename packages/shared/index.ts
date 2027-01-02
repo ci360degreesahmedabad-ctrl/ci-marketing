@@ -52,16 +52,45 @@ export const task = z.object({
   title: z.string().max(180).default(""),
   due: z.iso.date().or(z.literal("")).nullish(),
 });
+export const companyTypes = [
+  "B2B",
+  "B2C",
+  "D2C",
+  "Enterprise",
+  "SMB",
+  "Agency",
+  "Other",
+] as const;
+
 export const company = price.extend({
   ...task.shape,
   name,
+  companyType: z.enum(companyTypes).default("B2B"),
+  sector: z.string().trim().max(130).default(""),
+  city: z.string().trim().max(100).default(""),
+  decisionMaker: z.string().trim().max(130).default(""),
+  decisionMakerRole: z.string().trim().max(100).default(""),
+  publishedEmail: z.email().max(254).or(z.literal("")).default(""),
+  publishedPhone: z.string().trim().max(50).default(""),
+  turnover: z.string().trim().max(120).default(""),
+  funding: z.string().trim().max(120).default(""),
+  serviceToOffer: z.string().trim().max(160).default(""),
+  monthlyFee: z
+    .union([z.literal(""), z.null(), z.undefined(), z.coerce.number().min(0).max(999999999999)])
+    .transform((v) => (v === "" || v === null || v === undefined ? null : v))
+    .default(null),
+  contractMonths: z
+    .union([z.literal(""), z.null(), z.undefined(), z.coerce.number().int().min(0).max(120)])
+    .transform((v) => (v === "" || v === null || v === undefined ? null : v))
+    .default(null),
+  firstContactOn: z.iso.date().or(z.literal("")).nullish().default(null),
   repId: z.uuid().or(z.literal("")).nullish(),
   domain: z
     .string()
     .trim()
     .max(253)
     .toLowerCase()
-    .transform((v) => v.replace(/^https?:\/\/(www\.)?|^www\.|\/$/g, ""))
+    .transform((v) => v.replace(/^https?:\/\/(www\.)?|^www\.|\/.*$/g, ""))
     .pipe(
       z
         .string()
