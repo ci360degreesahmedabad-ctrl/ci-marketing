@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { CompanyResearch } from "./discovery";
+import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -37,7 +38,13 @@ export function Enquiries({
   can,
   owner,
 }: Page & { can: boolean; owner: boolean }) {
-  const [selectedId, setSelectedId] = useState<string>("");
+  const params=new URLSearchParams(window.location.search);
+  const [selectedId, setSelectedId] = useState<string>(params.get("id")||"");
+  const [copied,setCopied]=useState("");
+  async function copy(text:string,label:string){
+    try {await navigator.clipboard.writeText(text);setCopied(label+" copied.")}
+    catch {setCopied("Select and copy the displayed value manually.")}
+  }
   const [confirmWithdrawId, setConfirmWithdrawId] = useState<string>("");
   const [createdToken, setCreatedToken] = useState<{
     formId: string;
@@ -45,9 +52,12 @@ export function Enquiries({
   } | null>(null);
 
   const query = useQuery({
-    queryKey: ["enquiries"],
+    queryKey: ["enquiries",data.user.w],
+    refetchInterval:10000,
     queryFn: () => api("enquiries"),
   });
+  const setup=params.get("view")==="bindings";
+  useEffect(()=>{if(setup && query.data)document.getElementById("bindings")?.scrollIntoView({block:"start"})},[setup,query.isPending]);
   if (query.isPending) return <p className="waiting">Loading enquiries…</p>;
   if (query.error)
     return (
@@ -279,6 +289,7 @@ export function Enquiries({
                   {selected.escalatedAt ? " · OVERDUE ESCALATED" : ""}
                 </small>
               </p>
+              <CompanyResearch key={selected.id} item={selected} can={can} save={save}/>
               {selectedConsent.length > 0 && (
                 <p>
                   <small>
@@ -318,11 +329,18 @@ export function Enquiries({
         </section>
       )}
 
-      <div className="split">
+      <div className="split" id="bindings">
         <section>
           <h2>
             <KeyRound /> Form bindings
           </h2>
+          <p>Send a JSON POST from your website server to <code>{window.location.origin}/intake/forms</code>. Keep the bearer token on the server. Include the visitor’s company website for automatic research.</p>
+          <button type="button" onClick={()=>copy(window.location.origin+"/intake/forms","Endpoint")}>Copy endpoint</button>
+          {copied&&<p role="status">{copied}</p>}
+          <details><summary>Example website submission</summary>
+            <pre className="lead-example">{JSON.stringify({formId:createdToken?.formId||bindings.find(b=>b.active)?.formId||"agency-quote",eventId:"unique-submission-id",occurredAt:new Date().toISOString(),contact:{name:"Mira Shah",company:"Westport Demo",email:"sales@westportdemo.example",website:"https://westportdemo.example"},service:"Website redesign",purpose:"respond_to_quote",marketingOptIn:false},null,2)}</pre>
+            <p>Set Authorization to Bearer followed by the token. Use a fresh timestamp and keep the same event ID when retrying a submission.</p>
+          </details>
           {!bindings.length ? (
             <p className="muted">
               No first-party form bindings configured for this workspace yet.
@@ -357,6 +375,7 @@ export function Enquiries({
                 in plain text):
               </p>
               <code>{createdToken.token}</code>
+              <button type="button" onClick={()=>copy(createdToken.token,"Token")}>Copy token</button>
             </div>
           )}
         </section>

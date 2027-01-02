@@ -35,6 +35,7 @@ import {
 } from "./auth";
 import { adaptersCrm } from "./adapters";
 import { deliveryCrm } from "./delivery";
+import { googleLeadsCrm } from "./google-leads";
 import { intakeCrm } from "./intake";
 import { reportsCrm } from "./reports";
 import { sellbirdCrm } from "./sellbird";
@@ -44,6 +45,7 @@ crm.use(adaptersCrm);
 crm.use(deliveryCrm);
 crm.use(reportsCrm);
 crm.use(sellbirdCrm);
+crm.use(googleLeadsCrm);
 export const version = z.number().int().positive();
 type Write = (s: Scope, u: Row, b: Row, key: string) => Promise<unknown>;
 export function write(
@@ -527,7 +529,7 @@ write("/contacts/:id/erase", async (s, u, _b, k) => {
     [k],
   );
   await s.exec(
-    "UPDATE enquiries SET contactName='[erased]',contactEmail='',contactPhone='' WHERE w=? AND contactId=?",
+    "UPDATE enquiries SET contactName='[erased]',contactEmail='',contactPhone='',researchHost=NULL,researchStatus='cancelled',researchData=NULL,researchLease=NULL WHERE w=? AND contactId=?",
     [k],
   );
   if (c.evidenceId)

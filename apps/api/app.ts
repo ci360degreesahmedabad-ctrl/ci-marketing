@@ -7,9 +7,11 @@ import { Problem, one, check } from "./db";
 import { auth, account, identify } from "./auth";
 import { crm } from "./crm";
 import { adaptersMachine } from "./adapters";
+import { googleLeadsMachine } from "./google-leads";
 import { intakeMachine } from "./intake";
 import { machine } from "./outreach";
 import { sellbirdMachine } from "./sellbird";
+import { discoveryMachine, research } from "./research";
 export const app = express();
 // Number of trusted reverse proxies, so rate limits see the visitor's address.
 const hops = Number(process.env.TRUST_PROXY || 0);
@@ -66,9 +68,11 @@ app.use(
   }),
 );
 app.use(machine);
+app.use(discoveryMachine);
 app.use(intakeMachine);
 app.use(adaptersMachine);
 app.use(sellbirdMachine);
+app.use(googleLeadsMachine);
 app.use("/api/v1", (req, res, next) => {
   res.set("Cache-Control", "no-store");
   if (req.method !== "GET")
@@ -80,7 +84,7 @@ app.use("/api/v1", (req, res, next) => {
   next();
 });
 app.use("/api/v1/auth", auth);
-app.use("/api/v1", identify, account, crm);
+app.use("/api/v1", identify, account, research, crm);
 app.use("/api", (_req, res) =>
   res.status(404).json({ error: "Unknown route" }),
 );

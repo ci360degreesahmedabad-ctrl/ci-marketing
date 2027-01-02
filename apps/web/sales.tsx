@@ -1,3 +1,4 @@
+import { Discovery } from "./discovery";
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
@@ -180,6 +181,7 @@ export function Sales({
     <>
       {dashboard && (
         <>
+          <Discovery {...{data,save,go,open}}/>
           <div className="grid metrics">
             {items.map(([label, n, Icon, f]) => (
               <button key={f} onClick={() => go("companies?view=" + f)}>
@@ -263,7 +265,7 @@ export function Sales({
               )}
             </section>
           </div>
-          <section>
+          <details className="ops-fold"><summary>Scheduled checks &amp; n8n connection</summary><section>
             <div className="line">
               <div>
                 <h2>n8n automation</h2>
@@ -305,7 +307,10 @@ export function Sales({
             </p>
             {tickResult && <p role="status">{tickResult}</p>}
           </section>
+          </details>
+          <details className="ops-fold"><summary>Sellbird activity, follow-ups &amp; sales playbooks</summary>
           <SellbirdPanel role={String(data.user.role || "")} save={save} />
+          </details>
         </>
       )}
       <section>

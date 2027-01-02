@@ -1,5 +1,7 @@
 # CI360Degrees Marketing Automation · Prospect Desk
 
+See the [dashboard workflow](docs/dashboard-workflow.md) for lead discovery, n8n setup, website intake, automatic research and the shared team inbox.
+
 Use the [Codex development prompt](docs/CODEX-DEVELOPMENT-LOOP.md) to plan, implement and verify the next feature. Set `PRODUCT_NAME` to override the display name. Existing workspace names, package identifiers, database names and the `X-Astra` header remain compatible.
 
 A sales workspace for pipeline tracking, lead research, decision-maker profiles and approval-based outreach. The product name comes from `PRODUCT_NAME`. Node 24 serves the React build and Express API. MySQL stores all CRM and queue state.
