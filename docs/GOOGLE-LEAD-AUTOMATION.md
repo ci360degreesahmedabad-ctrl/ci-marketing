@@ -72,3 +72,21 @@ npm.cmd run test:lead-discovery
 5. Follow [n8n setup](dashboard-workflow.md) for discovery credentials and URLs. Use `node n8n/prepare.mjs native WORKSPACE_UUID` or the docker target. CI360_API_PORT overrides the native callback port. Templates are inactive. A separate source-sync workflow accepts a bounded supplier response containing a rows array. Supply the licensed feed URL, read-only supplier credential and connection ID. The API machine key for this workflow needs scope sources, workspace, connectionId and the SHA-256 digest of a unique bearer. Test the 50-row batches before enabling a schedule. Paginated external feeds need supplier-specific cursor handling.
 6. Test one authorized company before scaling. Check the actual Google result, the allowed website, a source quotation, dashboard score, duplicate on replay and provider usage. No marketing consent is inferred from public company information. The explicit intent filter excludes all records without verified intent. This version does not infer purchase intent.
 7. Google Ads intake is separate. Use the authenticated owner endpoint POST /api/v1/google-ads/bindings to obtain the callback path and one-time key. Use a test-only binding for local checks. Keep live website and advertising callbacks disconnected until independently authorized.
+
+### Existing local runtime commands
+
+### Start, Status, and Stop Commands
+```powershell
+npm.cmd run doctor        # Check Node, .env, dist/, API /health, and n8n /healthz
+npm.cmd run local:up      # Run migrations, start API + worker on http://127.0.0.1:4180
+npm.cmd run local:status  # Inspect health and URLs
+npm.cmd run local:down    # Stop managed local API and worker processes
+```
+
+### Generating Isolated n8n Workflows
+```powershell
+node n8n/prepare.mjs native <WORKSPACE_UUID>
+node n8n/prepare.mjs docker <WORKSPACE_UUID>
+```
+Generates 6 inactive templates into `.local/n8n/<target>-<workspace>/`:
+`search.json`, `delivery.json`, `events.json`, `sellbird-feed.json`, `discovery.json`, `source-sync.json`.
