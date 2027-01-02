@@ -357,10 +357,7 @@ export function Discovery({ data, save, open, go }: Page) {
             </details>
           )}
           {owner && !d.demo && (
-            <details
-              className="run-detail"
-              open={!activeConn || !activeConn.ready}
-            >
+            <details className="run-detail">
               <summary>Manage business sources</summary>
               {!activeConn && (
                 <p>

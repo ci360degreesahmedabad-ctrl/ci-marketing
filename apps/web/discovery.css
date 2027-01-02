@@ -131,15 +131,39 @@
   display: grid;
   gap: 10px;
 }
+.discover-launch input:not([type="checkbox"]),
 .discover-launch textarea,
 .discover-launch select {
   display: block;
   width: 100%;
   color: var(--ink);
+  background: #ffffff;
+  border-color: #cbd9e0;
   font-size: 14px;
-  resize: vertical;
   line-height: 1.5;
   margin: 0;
+}
+.discover-launch textarea {
+  resize: vertical;
+}
+.discover-launch input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 2px 0 0;
+  border-radius: 4px;
+  accent-color: #82e6be;
+  flex: none;
+  cursor: pointer;
+}
+.discover-launch label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.45;
+  cursor: pointer;
+  margin-top: 6px;
 }
 .discover-launch button.start-search {
   background: #b4f2cf;
@@ -444,7 +468,9 @@
 }
 
 .run-detail {
-  margin-top: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #ffffff24;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -455,6 +481,7 @@
 }
 .run-detail p {
   line-height: 1.55;
+  margin: 8px 0 10px;
 }
 .run-detail a {
   color: #bff8dc;
@@ -462,9 +489,33 @@
 }
 .run-detail label {
   display: block;
-  margin-top: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.run-detail label > input:not([type="checkbox"]),
+.run-detail label > textarea {
+  margin-top: 6px;
+}
+.run-detail button[type="submit"],
+.run-detail button:not(.source-toggle) {
+  background: #b4f2cf;
+  color: #10383c;
+  border: 0;
+  font-weight: 650;
+  padding: 10px 18px;
+  justify-self: start;
+  margin-top: 4px;
+}
+.run-detail button[type="submit"]:hover,
+.run-detail button:not(.source-toggle):hover {
+  background: #d8ffe4;
+  text-decoration: none;
 }
 .run-detail input[type="file"] {
   display: block;
   max-width: 100%;
+  color: var(--ink);
+  background: #ffffff;
+  padding: 8px;
 }
