@@ -1,0 +1,229 @@
+{
+  "name": "CI360Degrees Marketing Automation source sync",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "nodes": [
+    {
+      "id": "manual",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -120
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "schedule",
+      "name": "Scheduled Sync (Disabled)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "disabled": true,
+      "position": [
+        0,
+        120
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 24
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fetch_feed",
+      "name": "Fetch Licensed Supplier Feed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://supplier.example/feed/companies",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CONFIGURE_SUPPLIER_READONLY",
+          "name": "Licensed supplier read-only credential"
+        }
+      },
+      "retryOnFail": false
+    },
+    {
+      "id": "split_rows",
+      "name": "Split Out Supplier Records",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "fieldToSplitOut": "rows",
+        "options": {}
+      }
+    },
+    {
+      "id": "map_fields",
+      "name": "Allow Mapped Company Columns",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            { "id": "ext", "name": "external_id", "value": "={{ $json.external_id }}", "type": "string" },
+            { "id": "co", "name": "company", "value": "={{ $json.company }}", "type": "string" },
+            { "id": "ind", "name": "industry", "value": "={{ $json.industry }}", "type": "string" },
+            { "id": "city", "name": "city", "value": "={{ $json.city }}", "type": "string" },
+            { "id": "cty", "name": "country", "value": "={{ $json.country }}", "type": "string" },
+            { "id": "web", "name": "website", "value": "={{ $json.website }}", "type": "string" },
+            { "id": "upd", "name": "updated_at", "value": "={{ $json.updated_at }}", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "loop_batches",
+      "name": "Loop Over Items (50)",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "batchSize": 50
+      }
+    },
+    {
+      "id": "aggregate_batch",
+      "name": "Aggregate Batch Rows",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        80
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "rows"
+      }
+    },
+    {
+      "id": "attach_meta",
+      "name": "Attach Session & Batch IDs",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1340,
+        80
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": true,
+        "assignments": {
+          "assignments": [
+            { "id": "cid", "name": "connectionId", "value": "CONFIGURE_CONNECTION_ID", "type": "string" },
+            { "id": "sid", "name": "sessionId", "value": "={{ 'sync_' + $execution.id }}", "type": "string" },
+            { "id": "bid", "name": "batchId", "value": "={{ 'sync_' + $execution.id + '_b' + ($runIndex + 1) }}", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "post",
+      "name": "CI360Degrees Source Batches API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:4180/automation/source-batches",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { connectionId: $json.connectionId, sessionId: $json.sessionId, batchId: $json.batchId, rows: $json.rows } }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CONFIGURE_sources",
+          "name": "CI360Degrees Marketing Automation sources"
+        }
+      },
+      "retryOnFail": false
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [[{ "node": "Fetch Licensed Supplier Feed", "type": "main", "index": 0 }]]
+    },
+    "Scheduled Sync (Disabled)": {
+      "main": [[{ "node": "Fetch Licensed Supplier Feed", "type": "main", "index": 0 }]]
+    },
+    "Fetch Licensed Supplier Feed": {
+      "main": [[{ "node": "Split Out Supplier Records", "type": "main", "index": 0 }]]
+    },
+    "Split Out Supplier Records": {
+      "main": [[{ "node": "Allow Mapped Company Columns", "type": "main", "index": 0 }]]
+    },
+    "Allow Mapped Company Columns": {
+      "main": [[{ "node": "Loop Over Items (50)", "type": "main", "index": 0 }]]
+    },
+    "Loop Over Items (50)": {
+      "main": [
+        [],
+        [{ "node": "Aggregate Batch Rows", "type": "main", "index": 0 }]
+      ]
+    },
+    "Aggregate Batch Rows": {
+      "main": [[{ "node": "Attach Session & Batch IDs", "type": "main", "index": 0 }]]
+    },
+    "Attach Session & Batch IDs": {
+      "main": [[{ "node": "CI360Degrees Source Batches API", "type": "main", "index": 0 }]]
+    },
+    "CI360Degrees Source Batches API": {
+      "main": [[{ "node": "Loop Over Items (50)", "type": "main", "index": 0 }]]
+    }
+  }
+}

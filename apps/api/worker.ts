@@ -15,6 +15,19 @@ async function pollAdvertising() {
     await wait(15000);
   }
 }
+import { enrichOne } from "./research";
+async function pollResearch() {
+  while (true) {
+    try {
+      for (const { id } of await rows("SELECT id FROM workspaces"))
+        await enrichOne(id);
+    } catch {
+      console.error("Enquiry research cycle failed");
+    }
+    await wait(5000);
+  }
+}
+void pollResearch();
 void pollAdvertising();
 while (true) {
   try {

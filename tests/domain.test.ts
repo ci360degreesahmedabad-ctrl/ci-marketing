@@ -215,11 +215,21 @@ test("default brand, CRM stages, package compatibility and n8n templates", () =>
   assert.equal(sbWf.settings.saveDataErrorExecution, "none");
   const sbWebhook = sbWf.nodes.find((n: { id: string }) => n.id === "webhook");
   assert.equal(sbWebhook.webhookId, "ci360-sellbird-feed-webhook");
-  assert.equal(sbWebhook.parameters.path, "ci360-sellbird-feed");
+  assert.equal(
+    sbWebhook.parameters.path,
+    "ci360-sellbird-feed-CONFIGURE_WORKSPACE_ID",
+  );
+  assert.equal(sbWebhook.parameters.authentication, "headerAuth");
+  assert.equal(
+    sbWebhook.credentials.httpHeaderAuth.id,
+    "CONFIGURE_SELLBIRD_HEADER",
+  );
   const sbSign = sbWf.nodes.find((n: { id: string }) => n.id === "sign");
   assert.equal(sbSign.parameters.action, "hmac");
   assert.equal(sbSign.parameters.type, "SHA256");
-  assert.equal(sbSign.parameters.secret, "CONFIGURE_SELLBIRD_WEBHOOK_SECRET");
+  assert.equal(sbSign.typeVersion, 2);
+  assert.equal(sbSign.parameters.secret, undefined);
+  assert.equal(sbSign.credentials.crypto.id, "CONFIGURE_SELLBIRD_HMAC");
   const sbSend = sbWf.nodes.find((n: { id: string }) => n.id === "send");
   assert.equal(
     sbSend.parameters.url,

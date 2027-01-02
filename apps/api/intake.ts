@@ -69,6 +69,7 @@ function canonicalPayloadHash(p: FirstPartyEnquiry) {
         name: p.contact.name || "",
         phone: p.contact.phone || "",
         company: p.contact.company || "",
+        website: p.contact.website || undefined,
       },
       service: p.service,
       purpose: p.purpose,
@@ -120,7 +121,7 @@ export async function ingestFirstPartyEnquiry(
 
   return tx(async (db) => {
     const s = scope(w, db);
-    await workspaceLock(db, w);
+    const workspace = await workspaceLock(db, w);
     const eventRowId = id();
     let duplicate = false;
     try {
@@ -374,6 +375,8 @@ export async function ingestFirstPartyEnquiry(
       queueStatus,
       nextAction,
       status: "open",
+      researchHost:parsed.contact.website ? new URL(parsed.contact.website).hostname : parsed.contact.email?.split("@").pop() || null,
+      researchStatus:workspace.autoResearch ? "queued" : "off",
       responseDueAt,
       escalatedAt: null,
       declinedReason: null,
@@ -793,6 +796,7 @@ intakeCrm.post("/enquiries/:id/withdraw", async (req, res) => {
       key,
       {
         status: "withdrawn",
+        researchStatus:"cancelled",researchData:null,researchHost:null,researchLease:null,
         permissionStatus: "withdrawn",
         queueStatus: "withdrawn",
         marketingOptIn: 0,

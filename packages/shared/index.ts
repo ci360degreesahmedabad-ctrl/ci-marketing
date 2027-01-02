@@ -186,6 +186,7 @@ export const firstPartyEnquiry = z.object({
       name: z.string().trim().max(130).optional(),
       phone: z.string().trim().max(50).optional(),
       company: z.string().trim().max(130).optional(),
+      website: optionalUrl,
     })
     .refine(
       (c) => Boolean(c.email || c.phone),
@@ -736,3 +737,137 @@ export const teamFollowupSchema = z.object({
     .or(z.literal("")),
   markReviewed: z.boolean().default(true),
 });
+
+export const dataSourceKinds = [
+  "google_cloud_index",
+  "csv_directory",
+  "licensed_feed",
+] as const;
+
+export const dataSourceCreateSchema = z.object({
+  name: name.max(140),
+  supplier: name.max(140),
+  sourceKind: z.enum(dataSourceKinds).default("google_cloud_index"),
+  licenseRef: z.string().trim().min(2).max(180),
+  permittedUses: z
+    .array(z.enum(["index", "fetch", "ai_extract", "retain", "contact"]))
+    .min(1)
+    .default(["index", "fetch", "ai_extract", "retain"]),
+  allowedHosts: z.array(z.hostname().toLowerCase()).max(100).default([]),
+  expiresAt: z.iso.datetime().optional(),
+  coverage: z
+    .object({
+      cities: z.array(z.string().trim().max(80)).max(50).default([]),
+      industries: z.array(z.string().trim().max(100)).max(50).default([]),
+    })
+    .optional(),
+});
+
+export const sourceRecordRowSchema = z.object({
+  external_id: z.string().trim().min(1).max(160),
+  company: name.max(180),
+  industry: z.string().trim().min(1).max(140),
+  city: z.string().trim().min(1).max(100),
+  country: z.string().trim().min(2).max(10).toUpperCase(),
+  website: safeUrl,
+  updated_at: z.string().trim().min(1).max(60),
+});
+
+export const sourceBatchSchema = z.object({
+  connectionId: z.uuid(),
+  sessionId: z.string().trim().min(1).max(120),
+  batchId: z.string().trim().min(1).max(160),
+  cursor: z.string().trim().max(500).optional(),
+  rows: z.array(sourceRecordRowSchema).max(50),
+});
+
+export const discoveryFiltersSchema = z.object({
+  industry: z.string().trim().max(140).optional(),
+  city: z.string().trim().max(100).optional(),
+  country: z.string().trim().max(10).toUpperCase().optional(),
+  services: z.array(z.string().trim().max(100)).max(10).default([]),
+  requireExplicitIntent: z.boolean().default(false),
+});
+
+export const discoverySourceSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("google_cloud_index"),
+    connectionId: z.uuid(),
+  }),
+  z.object({
+    kind: z.literal("direct_urls"),
+    urls: z.array(safeUrl).min(1).max(6),
+  }),
+]);
+
+export const googleAdsBindingCreateSchema = z.object({
+  label: name.max(140),
+  formId: z.string().trim().min(1).max(120),
+  service: z.string().trim().min(1).max(100).default("website"),
+  purpose: z.enum(enquiryPurposes).default("respond_to_quote"),
+  repId: z.uuid().optional(),
+  isTestOnly: z.boolean().default(true),
+});
+
+export const googleAdsNativeWebhookSchema = z.object({
+  api_version: z.string().trim().max(20).optional(),
+  lead_id: z.string().trim().min(1).max(160),
+  google_key: z.string().trim().min(1).max(256),
+  form_id: z.union([z.string(), z.number()]).transform((v) => String(v)),
+  campaign_id: z
+    .union([z.string(), z.number()])
+    .transform((v) => String(v))
+    .optional(),
+  gcl_id: z.string().trim().max(180).optional(),
+  is_test: z.boolean().default(false),
+  user_column_data: z
+    .array(
+      z.object({
+        column_id: z.string().trim().min(1).max(80),
+        string_value: z.string().trim().max(500).optional().default(""),
+      }),
+    )
+    .max(50)
+    .default([]),
+});
+
+export type ScoreBreakdown = {
+  sectorMatch: number;
+  locationMatch: number;
+  identityMatch: number;
+  contactEvidence: number;
+  explicitIntent: number;
+  total: number;
+  band: "high_fit" | "needs_review" | "low_fit";
+};
+
+export function scoreCandidateEvidence(input: {
+  sectorMatches: boolean;
+  locationMatches: boolean;
+  identityAgreed: boolean;
+  hasPublishedContact: boolean;
+  hasExplicitIntent: boolean;
+}): ScoreBreakdown {
+  const sectorMatch = input.sectorMatches ? 30 : 0;
+  const locationMatch = input.locationMatches ? 20 : 0;
+  const identityMatch = input.identityAgreed ? 20 : 0;
+  const contactEvidence = input.hasPublishedContact ? 10 : 0;
+  const explicitIntent = input.hasExplicitIntent ? 20 : 0;
+  const total =
+    sectorMatch +
+    locationMatch +
+    identityMatch +
+    contactEvidence +
+    explicitIntent;
+  const band =
+    total >= 75 ? "high_fit" : total >= 50 ? "needs_review" : "low_fit";
+  return {
+    sectorMatch,
+    locationMatch,
+    identityMatch,
+    contactEvidence,
+    explicitIntent,
+    total,
+    band,
+  };
+}

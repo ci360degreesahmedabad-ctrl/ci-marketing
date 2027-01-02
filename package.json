@@ -19,7 +19,12 @@
     "e2e": "playwright test",
     "posttest": "node tests/restore-drill.mjs",
     "restore:drill": "node tests/restore-drill.mjs --run",
-    "providers:verify": "tsx apps/api/verify-providers.ts"
+    "providers:verify": "tsx apps/api/verify-providers.ts",
+    "local:up": "node scripts/local.mjs up",
+    "local:status": "node scripts/local.mjs status",
+    "local:down": "node scripts/local.mjs down",
+    "doctor": "node scripts/local.mjs doctor",
+    "test:lead-discovery": "tsx --test tests/google-lead-discovery.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.2.8",
