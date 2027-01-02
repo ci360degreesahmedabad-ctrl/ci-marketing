@@ -1,3 +1,4 @@
+import { Discovery } from "./discovery";
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
@@ -180,6 +181,7 @@ export function Sales({
     <>
       {dashboard && (
         <>
+          <Discovery {...{ data, save, go, open }} />
           <div className="grid metrics">
             {items.map(([label, n, Icon, f]) => (
               <button key={f} onClick={() => go("companies?view=" + f)}>
@@ -263,49 +265,57 @@ export function Sales({
               )}
             </section>
           </div>
-          <section>
-            <div className="line">
-              <div>
-                <h2>n8n automation</h2>
-                <p>
-                  {n8n?.invalid
-                    ? "Check the n8n URLs, workspace paths and machine keys."
-                    : "Check published workflows in n8n. Manual checks run directly in the CRM."}
-                </p>
+          <details className="ops-fold">
+            <summary>Scheduled checks &amp; n8n connection</summary>
+            <section>
+              <div className="line">
+                <div>
+                  <h2>n8n automation</h2>
+                  <p>
+                    {n8n?.invalid
+                      ? "Check the n8n URLs, workspace paths and machine keys."
+                      : "Check published workflows in n8n. Manual checks run directly in the CRM."}
+                  </p>
+                </div>
+                <div className="row">
+                  <span className="pill">{n8nStatus(n8n)}</span>
+                  {n8n?.url && (
+                    <a
+                      href={n8n.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="button"
+                    >
+                      <ExternalLink /> Open n8n
+                    </a>
+                  )}
+                  {data.user.role === "owner" && (
+                    <>
+                      <button type="button" onClick={() => runTick("search")}>
+                        Check search now
+                      </button>
+                      <button type="button" onClick={() => runTick("delivery")}>
+                        Check delivery now
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="row">
-                <span className="pill">{n8nStatus(n8n)}</span>
-                {n8n?.url && (
-                  <a
-                    href={n8n.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="button"
-                  >
-                    <ExternalLink /> Open n8n
-                  </a>
-                )}
-                {data.user.role === "owner" && (
-                  <>
-                    <button type="button" onClick={() => runTick("search")}>
-                      Check search now
-                    </button>
-                    <button type="button" onClick={() => runTick("delivery")}>
-                      Check delivery now
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-            <p>
-              <small>
-                Configured scopes: {n8n?.scopes?.join(", ") || "none"}
-                {n8n?.webhookUrl ? ` · Webhook: ${n8n.webhookUrl}` : ""}
-              </small>
-            </p>
-            {tickResult && <p role="status">{tickResult}</p>}
-          </section>
-          <SellbirdPanel role={String(data.user.role || "")} save={save} />
+              <p>
+                <small>
+                  Configured scopes: {n8n?.scopes?.join(", ") || "none"}
+                  {n8n?.webhookUrl ? ` · Webhook: ${n8n.webhookUrl}` : ""}
+                </small>
+              </p>
+              {tickResult && <p role="status">{tickResult}</p>}
+            </section>
+          </details>
+          <details className="ops-fold">
+            <summary>
+              Sellbird activity, follow-ups &amp; sales playbooks
+            </summary>
+            <SellbirdPanel role={String(data.user.role || "")} save={save} />
+          </details>
         </>
       )}
       <section>

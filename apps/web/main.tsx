@@ -98,6 +98,7 @@ const affected: Record<string, string[]> = {
   reps: ["reps", "dashboard"],
   team: ["team"],
   enquiries: [],
+  discovery: [],
   "intake-bindings": [],
   "routing-rules": [],
   suppressions: [],
@@ -169,6 +170,7 @@ function App() {
     show(kind ? { kind, item } : null);
   };
   const go = (url: string) => {
+    if (url.startsWith("leads")) void query.refetch();
     open("");
     find("");
     navigate("/" + url);
@@ -191,6 +193,15 @@ function App() {
         const r = await query.refetch();
         if (r.error) throw r.error;
       }
+      if (
+        p.startsWith("discovery") ||
+        p.startsWith("enquiries") ||
+        p.startsWith("intake-bindings") ||
+        p.startsWith("leads")
+      ) {
+        void client.invalidateQueries({ queryKey: ["discovery"] });
+        void client.invalidateQueries({ queryKey: ["enquiries"] });
+      }
       if (p.startsWith("companies"))
         void client.invalidateQueries({ queryKey: ["archived"] });
       if (
@@ -210,7 +221,13 @@ function App() {
       )
         void client.invalidateQueries({ queryKey: ["enquiries"] });
       show(null);
-      tell("Saved");
+      tell(
+        p === "discovery"
+          ? "Search queued"
+          : p === "discovery/sample"
+            ? "Demo enquiry received"
+            : "Saved",
+      );
       if (after) after(out);
       else if (out.token) open("Invitation code", out);
       else if (out.reset) open("Reset code", out);

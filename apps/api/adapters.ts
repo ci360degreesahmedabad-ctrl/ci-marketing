@@ -176,6 +176,11 @@ async function ingestAdapterLead(
 
   if (connector === "google_ads") {
     const pre = googleAdsLeadSchema.parse(rawBody);
+    check(
+      !pre.is_test,
+      "Use the isolated Google Ads test receiver for test leads",
+      422,
+    );
     const map = await resolveConnectorForm(w, connector, pre.form_id);
     const norm = normalizeGoogleAdsLead(pre, map);
     formId = norm.formId;

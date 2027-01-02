@@ -17,7 +17,14 @@ for (const width of [1440, 768, 390])
             .evaluate((d) => d.scrollWidth - d.clientWidth),
         ).toBeLessThanOrEqual(1);
       await page.screenshot({
-        path: "docs/screens/" + name + "-" + width + ".png",
+        path:
+          (process.env.REFRESH_SCREENSHOTS === "true"
+            ? "docs/screens/"
+            : "test-results/screens/") +
+          name +
+          "-" +
+          width +
+          ".png",
         fullPage: true,
         animations: "disabled",
       });
@@ -25,6 +32,13 @@ for (const width of [1440, 768, 390])
     const button = (s: string | RegExp) =>
       page.getByRole("button", { name: s, exact: typeof s === "string" });
     const close = () => page.keyboard.press("Escape");
+    const nav = async (label: string) => {
+      if (width <= 1000) await button("Menu").click();
+      await page.getByRole("link", { name: label, exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: label, exact: true }).first(),
+      ).toBeVisible();
+    };
     const visit = async (path: string, heading: string) => {
       await page.goto("/" + path);
       await expect(
@@ -55,10 +69,10 @@ for (const width of [1440, 768, 390])
     await shot("activity");
     await close();
     for (const key of ["News", "Resources", "Team"]) {
-      await visit(key.toLowerCase(), key);
+      await nav(key);
       await shot(key.toLowerCase());
     }
-    await visit("leads", "AI leads");
+    await nav("AI leads");
     await shot("search");
     await button("Review leads").click();
     await shot("review");
@@ -72,7 +86,7 @@ for (const width of [1440, 768, 390])
     await close();
     await button("Run history").click();
     await shot("history");
-    await visit("outreach", "Outreach");
+    await nav("Outreach");
     await shot("outreach");
     for (const channel of ["email", "linkedin"]) {
       await page
@@ -91,7 +105,8 @@ for (const width of [1440, 768, 390])
     await button("Write with Claude").first().click();
     await shot("drafting");
     await close();
-    const name = "Archive trial " + width;
+    const name =
+      "Archive trial " + width + " " + crypto.randomUUID().slice(0, 8);
     const closed = () => expect(page.getByRole("dialog")).toHaveCount(0);
     await visit("companies", "Companies");
     await button("Add company").click();
@@ -110,13 +125,6 @@ for (const width of [1440, 768, 390])
     await expect(page.getByText("No archived companies.")).toBeVisible();
     await page.getByLabel("Filter deals").selectOption("");
     await expect(page.locator("button.deal")).toHaveCount(1);
-    const nav = async (label: string) => {
-      if (width <= 1000) await button("Menu").click();
-      await page.getByRole("link", { name: label, exact: true }).click();
-      await expect(
-        page.getByRole("heading", { name: label, exact: true }).first(),
-      ).toBeVisible();
-    };
     await nav("Enquiries");
     await expect(
       page.getByRole("heading", { name: /Incoming enquiries/ }),

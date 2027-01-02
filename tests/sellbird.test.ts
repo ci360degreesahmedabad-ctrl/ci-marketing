@@ -39,6 +39,7 @@ test(
     process.env.TRUST_PROXY = "1";
     const webhookSecret = "sellbird-test-secret-" + randomUUID();
     process.env.SELLBIRD_WEBHOOK_SECRET = webhookSecret;
+    process.env.N8N_SELLBIRD_KEYS = "[]";
 
     const { app } = await import("../apps/api/app");
     const { pool } = await import("../apps/api/db");
@@ -218,7 +219,9 @@ test(
             name: "Priya Verma",
             company: "Acme Growth Studio",
           },
-          meeting: { starts_at: new Date(Date.now() + 86_400_000).toISOString() },
+          meeting: {
+            starts_at: new Date(Date.now() + 86_400_000).toISOString(),
+          },
           emails_cancelled: 2,
         },
       },
@@ -266,5 +269,64 @@ test(
     const dashB = await agentB.get("/api/v1/sellbird/dashboard").expect(200);
     assert.equal(dashB.body.summary.totalEvents, 0);
     assert.equal(dashB.body.feed.length, 0);
+
+    // The n8n button needs both the workspace header and proof of local intake.
+    const token = randomUUID();
+    const { createServer } = await import("node:http");
+    let simulateFalseSuccess = true;
+    const relay = createServer(async (req, res) => {
+      if (
+        req.url !== "/prefix/webhook/ci360-sellbird-feed-" + wA ||
+        req.headers["x-sellbird-key"] !== token
+      ) {
+        res.writeHead(403).end();
+        return;
+      }
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      res.setHeader("Content-Type", "application/json");
+      if (simulateFalseSuccess) {
+        res.end(
+          JSON.stringify({
+            ok: true,
+            duplicate: false,
+            type: "test.ping",
+            eventId: randomUUID(),
+          }),
+        );
+        return;
+      }
+      const reply = await sendSigned(JSON.parse(raw), JSON.parse(raw).id);
+      res.writeHead(reply.status).end(JSON.stringify(reply.body));
+    });
+    await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+    t.after(() => {
+      relay.close();
+    });
+    const address = relay.address();
+    assert.ok(address && typeof address === "object");
+    process.env.N8N_INTERNAL_URL =
+      "http://127.0.0.1:" + address.port + "/prefix/";
+    process.env.N8N_SELLBIRD_KEYS = JSON.stringify([
+      { workspace: wA, token, secret: webhookSecret },
+    ]);
+    const trigger = "/api/v1/sellbird/feed/trigger-n8n";
+    const pingViaN8n = () =>
+      agentA
+        .post(trigger)
+        .set("x-astra", "1")
+        .set("x-csrf", loginA.body.csrf)
+        .send({ type: "test.ping" });
+    await agentB
+      .post(trigger)
+      .set("x-astra", "1")
+      .set("x-csrf", loginB.body.csrf)
+      .send({ type: "test.ping" })
+      .expect(503);
+    await pingViaN8n().expect(502);
+    simulateFalseSuccess = false;
+    const approved = await pingViaN8n().expect(201);
+    assert.equal(approved.body.result.type, "test.ping");
+    assert.equal(approved.body.result.duplicate, false);
   },
 );

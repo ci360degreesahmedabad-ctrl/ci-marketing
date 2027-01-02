@@ -10,7 +10,47 @@ import {
 } from "../../packages/shared/index";
 import { editor, owner, workspaceLock } from "./auth";
 import { check, id, one, Problem, scope, tx, type Row, type Scope } from "./db";
+import { serviceUrl } from "./n8n";
 import { ingestFirstPartyEnquiry } from "./intake";
+
+const feedKeys = z.array(
+  z.object({
+    workspace: z.uuid().toLowerCase(),
+    token: z.string().regex(/^[A-Za-z0-9._~-]{32,256}$/),
+    secret: z.string().min(32),
+  }),
+);
+
+function feedConfig(workspace: string) {
+  const raw = process.env.N8N_SELLBIRD_KEYS || "[]";
+  try {
+    const keys = feedKeys.parse(JSON.parse(raw));
+    if (
+      new Set(keys.map((k) => k.workspace)).size !== keys.length ||
+      new Set(keys.flatMap((k) => [k.token, k.secret])).size !== keys.length * 2
+    )
+      return null;
+    const key = keys.find((k) => k.workspace === workspace.toLowerCase());
+    const base = serviceUrl(
+      process.env.N8N_INTERNAL_URL || process.env.N8N_URL,
+    );
+    // Legacy direct provider intake stays separate from workspace-scoped n8n.
+    const secret =
+      key?.secret || (!keys.length ? process.env.SELLBIRD_WEBHOOK_SECRET : "");
+    return {
+      secret,
+      trigger:
+        key && base
+          ? {
+              url: base + "/webhook/ci360-sellbird-feed-" + key.workspace,
+              token: key.token,
+            }
+          : null,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export type SellbirdEvent = z.infer<typeof sellbirdEventSchema>;
 
@@ -131,8 +171,10 @@ export function verifySellbirdSignature(
   header: string | undefined,
   nowSec = Math.floor(Date.now() / 1000),
 ): { ok: true; timestamp: number } | { ok: false; reason: string } {
-  if (!secretValue) return { ok: false, reason: "Webhook secret not configured" };
-  if (!header) return { ok: false, reason: "Missing Sellbird-Signature header" };
+  if (!secretValue)
+    return { ok: false, reason: "Webhook secret not configured" };
+  if (!header)
+    return { ok: false, reason: "Missing Sellbird-Signature header" };
   const parts = Object.fromEntries(
     header
       .split(",")
@@ -146,7 +188,10 @@ export function verifySellbirdSignature(
     return { ok: false, reason: "Malformed Sellbird-Signature header" };
   }
   if (Math.abs(nowSec - ts) > 300) {
-    return { ok: false, reason: "Sellbird-Signature timestamp outside 5-minute window" };
+    return {
+      ok: false,
+      reason: "Sellbird-Signature timestamp outside 5-minute window",
+    };
   }
   const body = Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : rawBody;
   const expectedHex = createHmac("sha256", secretValue)
@@ -161,7 +206,10 @@ export function verifySellbirdSignature(
 }
 
 export async function ensureDefaultSkills(s: Scope) {
-  const existing = await s.first("SELECT COUNT(*) AS n FROM sales_skills WHERE w=?", []);
+  const existing = await s.first(
+    "SELECT COUNT(*) AS n FROM sales_skills WHERE w=?",
+    [],
+  );
   if (Number(existing?.n || 0) > 0) return;
   for (const sk of DEFAULT_SALES_SKILLS) {
     await s.db.execute(
@@ -186,7 +234,10 @@ export async function activeSkillsForScope(s: Scope, agentName: string) {
   );
 }
 
-function summarizeEvent(ev: SellbirdEvent): { summary: string; needsReview: boolean } {
+function summarizeEvent(ev: SellbirdEvent): {
+  summary: string;
+  needsReview: boolean;
+} {
   const person = ev.data.person;
   const who = person?.name || person?.email || person?.company || "Contact";
   switch (ev.type) {
@@ -203,7 +254,9 @@ function summarizeEvent(ev: SellbirdEvent): { summary: string; needsReview: bool
       };
     }
     case "meeting.booked": {
-      const when = ev.data.meeting?.starts_at ? ` at ${ev.data.meeting.starts_at}` : "";
+      const when = ev.data.meeting?.starts_at
+        ? ` at ${ev.data.meeting.starts_at}`
+        : "";
       const cancelled = ev.data.emails_cancelled
         ? ` · ${ev.data.emails_cancelled} queued email(s) cancelled`
         : "";
@@ -233,12 +286,20 @@ export async function processSellbirdEvent(
 ) {
   const parsed = sellbirdEventSchema.parse(event);
   const person = parsed.data.person;
-  const occurredMs = parsed.created_at ? Date.parse(parsed.created_at) : Date.now();
-  const occurredAt = Number.isNaN(occurredMs) ? new Date() : new Date(occurredMs);
+  const occurredMs = parsed.created_at
+    ? Date.parse(parsed.created_at)
+    : Date.now();
+  const occurredAt = Number.isNaN(occurredMs)
+    ? new Date()
+    : new Date(occurredMs);
   const { summary, needsReview } = summarizeEvent(parsed);
 
   let enquiryId: string | null = null;
-  if (parsed.type === "lead.created" && person?.email && person.email.includes("@")) {
+  if (
+    parsed.type === "lead.created" &&
+    person?.email &&
+    person.email.includes("@")
+  ) {
     const binding = {
       id: id(),
       w,
@@ -348,7 +409,7 @@ sellbirdMachine.post("/intake/sellbird/:workspaceId", async (req, res) => {
   const ws = await one("SELECT id FROM workspaces WHERE id=?", [workspaceId]);
   check(ws, "Workspace not found", 404);
 
-  const secretValue = process.env.SELLBIRD_WEBHOOK_SECRET || "";
+  const secretValue = feedConfig(workspaceId)?.secret;
   if (!secretValue) {
     throw new Problem(503, "Sellbird webhook secret not configured");
   }
@@ -365,9 +426,15 @@ sellbirdMachine.post("/intake/sellbird/:workspaceId", async (req, res) => {
   }
 
   const parsed = sellbirdEventSchema.parse(req.body);
-  const deliveryId =
-    (req.get("sellbird-delivery") || parsed.id).trim().slice(0, 160);
-  const result = await processSellbirdEvent(workspaceId, parsed, deliveryId, null);
+  const deliveryId = (req.get("sellbird-delivery") || parsed.id)
+    .trim()
+    .slice(0, 160);
+  const result = await processSellbirdEvent(
+    workspaceId,
+    parsed,
+    deliveryId,
+    null,
+  );
   res.status(result.duplicate ? 200 : 201).json(result);
 });
 
@@ -382,6 +449,7 @@ sellbirdCrm.get("/sellbird/dashboard", async (req, res) => {
       "SELECT id,slug,title,category,agentScope,body,active,version,updatedAt FROM sales_skills WHERE w=? ORDER BY created ASC",
       [],
     );
+    const config = feedConfig(w);
     const feed = await s.list(
       `SELECT id,deliveryId,eventType,personEmail,personName,companyName,stage,source,summary,needsReview,status,enquiryId,companyId,occurredAt
        FROM sellbird_feed_events WHERE w=? ORDER BY occurredAt DESC, created DESC LIMIT 25`,
@@ -414,10 +482,8 @@ sellbirdCrm.get("/sellbird/dashboard", async (req, res) => {
         meetingsBooked: Number(stats?.meetingsBooked || 0),
       },
       webhookPath: `/intake/sellbird/${w}`,
-      webhookConfigured: Boolean(process.env.SELLBIRD_WEBHOOK_SECRET),
-      n8nFeedReady: Boolean(
-        (process.env.N8N_INTERNAL_URL || process.env.N8N_URL || "").trim(),
-      ),
+      webhookConfigured: Boolean(config?.secret),
+      n8nFeedReady: Boolean(config?.trigger),
     };
   });
   res.json(result);
@@ -473,15 +539,12 @@ sellbirdCrm.put("/sellbird/skills/:id", async (req, res) => {
   res.json({ ...updated, active: Boolean(updated.active) });
 });
 
-sellbirdCrm.post("/sellbird/feed/simulate", async (req, res) => {
-  editor(req.user);
-  const b = sellbirdSimulateSchema.parse(req.body || {});
+function sampleEvent(b: z.infer<typeof sellbirdSimulateSchema>, actor: string) {
   const nowIso = new Date().toISOString();
   const deliveryId = `sim_${b.type.replace(".", "_")}_${id().slice(0, 12)}`;
   const personName = b.personName || "Aarav Mehta";
   const personEmail =
-    b.personEmail ||
-    `aarav.${deliveryId.slice(-6)}@northstar-demo.test`;
+    b.personEmail || `aarav.${deliveryId.slice(-6)}@northstar-demo.test`;
   const companyName = b.companyName || "Northstar Retail Labs";
 
   const payload: SellbirdEvent = {
@@ -504,7 +567,7 @@ sellbirdCrm.post("/sellbird/feed/simulate", async (req, res) => {
         source: "sellbird_fixture",
       },
       ...(b.type === "lead.created"
-        ? { found_via: b.note || "Website growth audit signal" }
+        ? { found_via: b.note?.slice(0, 160) || "Website growth audit signal" }
         : {}),
       ...(b.type === "reply.received"
         ? {
@@ -519,7 +582,7 @@ sellbirdCrm.post("/sellbird/feed/simulate", async (req, res) => {
         ? {
             meeting: {
               starts_at: new Date(Date.now() + 86_400_000).toISOString(),
-              title: b.note || "CI360Degrees Discovery Call",
+              title: b.note?.slice(0, 160) || "CI360Degrees Discovery Call",
             },
             emails_cancelled: 2,
           }
@@ -528,7 +591,7 @@ sellbirdCrm.post("/sellbird/feed/simulate", async (req, res) => {
         ? {
             from: "Approach",
             to: "Negotiation",
-            by: req.user.name || "owner",
+            by: actor || "owner",
             reason: b.note || "Proposal shared after discovery",
           }
         : {}),
@@ -538,10 +601,19 @@ sellbirdCrm.post("/sellbird/feed/simulate", async (req, res) => {
     },
   };
 
+  return sellbirdEventSchema.parse(payload);
+}
+
+sellbirdCrm.post("/sellbird/feed/simulate", async (req, res) => {
+  editor(req.user);
+  const payload = sampleEvent(
+    sellbirdSimulateSchema.parse(req.body || {}),
+    req.user.name,
+  );
   const result = await processSellbirdEvent(
     req.user.w,
     payload,
-    deliveryId,
+    payload.id,
     req.user.id,
   );
   res.status(201).json(result);
@@ -550,65 +622,44 @@ sellbirdCrm.post("/sellbird/feed/simulate", async (req, res) => {
 sellbirdCrm.post("/sellbird/feed/trigger-n8n", async (req, res) => {
   editor(req.user);
   const b = sellbirdSimulateSchema.parse(req.body || {});
-  const base = (
-    process.env.N8N_INTERNAL_URL ||
-    process.env.N8N_URL ||
-    ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
-  check(base, "N8N_URL is not configured on this server", 503);
-  const parsedUrl = new URL(base);
-  check(
-    ["http:", "https:"].includes(parsedUrl.protocol) &&
-      !parsedUrl.username &&
-      !parsedUrl.password,
-    "Invalid N8N_URL configuration",
-    503,
-  );
-  const webhookUrl = `${parsedUrl.origin}/webhook/ci360-sellbird-feed`;
-  const company = b.companyName || "Ahmedabad Industrial Manufacturing Co.";
-  const slug =
-    company
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .slice(0, 32) || "company";
-  const payload = {
-    type: b.type,
-    company,
-    name: b.personName || "Operations Desk (n8n)",
-    email: b.personEmail || `intake@${slug}.example.test`,
-    signal: b.note || "Triggered from CI360Degrees Dashboard via n8n",
-  };
-  let upstream: Response;
+  const trigger = feedConfig(req.user.w)?.trigger;
+  check(trigger, "Configure the n8n Sellbird feed for this workspace", 503);
+  const payload = sampleEvent(b, req.user.name);
+  let result: unknown;
   try {
-    upstream = await fetch(webhookUrl, {
+    const upstream = await fetch(trigger.url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Sellbird-Key": trigger.token,
+      },
       body: JSON.stringify(payload),
       redirect: "error",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(35000),
     });
+    if (upstream.ok) result = await upstream.json();
   } catch {
     throw new Problem(
       502,
-      "Could not reach local n8n webhook. Make sure n8n is running and the sellbird feed workflow is published.",
+      "Could not confirm the n8n result. Check the feed before retrying.",
     );
   }
-  const text = await upstream.text();
-  let parsed: unknown = null;
-  try {
-    parsed = text ? JSON.parse(text) : null;
-  } catch {
-    parsed = { raw: text.slice(0, 200) };
-  }
-  check(
-    upstream.ok,
-    `n8n returned HTTP ${upstream.status}. Ensure the sellbird feed workflow is published.`,
-    502,
+  const response = z
+    .object({
+      ok: z.literal(true),
+      eventId: z.uuid(),
+      type: z.literal(payload.type),
+      summary: z.string().optional(),
+      duplicate: z.boolean(),
+    })
+    .safeParse(result);
+  check(response.success, "The n8n workflow did not confirm intake", 502);
+  const saved = await scope(req.user.w).first(
+    "SELECT id FROM sellbird_feed_events WHERE w=? AND id=? AND deliveryId=?",
+    [response.data.eventId, payload.id],
   );
-  res.status(201).json({ ok: true, via: "n8n", result: parsed });
+  check(saved, "Event was not recorded in this workspace", 502);
+  res.status(201).json({ ok: true, via: "n8n", result: response.data });
 });
 
 sellbirdCrm.post("/sellbird/feed/:id/followup", async (req, res) => {
@@ -623,7 +674,9 @@ sellbirdCrm.post("/sellbird/feed/:id/followup", async (req, res) => {
       b.channel === "whatsapp"
         ? "WhatsApp"
         : b.channel.charAt(0).toUpperCase() + b.channel.slice(1);
-    const nextPart = b.nextFollowUp ? ` · Next follow-up: ${b.nextFollowUp}` : "";
+    const nextPart = b.nextFollowUp
+      ? ` · Next follow-up: ${b.nextFollowUp}`
+      : "";
     const detail = `${channelLabel} update by ${req.user.name || "Team"}: ${b.outcome}${nextPart}`;
 
     if (b.markReviewed && ev.needsReview) {
@@ -654,7 +707,8 @@ sellbirdCrm.post("/sellbird/feed/:id/followup", async (req, res) => {
 
     if (ev.companyId) {
       await s.add("activities", {
-        kind: b.channel === "call" || b.channel === "meeting" ? b.channel : "note",
+        kind:
+          b.channel === "call" || b.channel === "meeting" ? b.channel : "note",
         companyId: ev.companyId,
         actorId: req.user.id,
         note: detail.slice(0, 4000),
@@ -665,10 +719,11 @@ sellbirdCrm.post("/sellbird/feed/:id/followup", async (req, res) => {
         }),
       });
       if (b.nextFollowUp) {
-        await db.execute(
-          "UPDATE tasks SET due=? WHERE w=? AND companyId=?",
-          [b.nextFollowUp, req.user.w, ev.companyId],
-        );
+        await db.execute("UPDATE tasks SET due=? WHERE w=? AND companyId=?", [
+          b.nextFollowUp,
+          req.user.w,
+          ev.companyId,
+        ]);
       }
     }
 

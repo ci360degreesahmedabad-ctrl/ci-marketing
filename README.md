@@ -1,5 +1,7 @@
 # CI360Degrees Marketing Automation · Prospect Desk
 
+See the [dashboard workflow](docs/dashboard-workflow.md) for lead discovery, n8n setup, website intake, automatic research and the shared team inbox.
+
 Use the [Codex development prompt](docs/CODEX-DEVELOPMENT-LOOP.md) to plan, implement and verify the next feature. Set `PRODUCT_NAME` to override the display name. Existing workspace names, package identifiers, database names and the `X-Astra` header remain compatible.
 
 A sales workspace for pipeline tracking, lead research, decision-maker profiles and approval-based outreach. The product name comes from `PRODUCT_NAME`. Node 24 serves the React build and Express API. MySQL stores all CRM and queue state.
@@ -102,3 +104,7 @@ mysql -u admin -p astra_restore < astra.sql
 ```
 
 Validate migrations, counts, permissions and suppression records against the restored copy. Invalidate restored sessions and tokens and reconcile any pending delivery attempts with provider records before enabling a restored database. Test restores regularly. Keep credentials, database dumps and n8n encryption keys outside the repository.
+
+### Dashboard lead discovery
+
+For a local dashboard with its own n8n workflow, follow the [Google and Claude setup guide](docs/GOOGLE-LEAD-AUTOMATION.md). Use `npm run demo:discovery` for the interactive demo and `npm run test:n8n` for the isolated browser test. The two sample companies are fictional.

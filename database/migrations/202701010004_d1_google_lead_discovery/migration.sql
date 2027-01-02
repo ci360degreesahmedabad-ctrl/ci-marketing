@@ -1,0 +1,140 @@
+CREATE TABLE data_sources (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  name VARCHAR(140) NOT NULL,
+  supplier VARCHAR(140) NOT NULL,
+  sourceKind VARCHAR(40) NOT NULL DEFAULT 'google_cloud_index',
+  licenseRef VARCHAR(180) NOT NULL DEFAULT '',
+  permittedUses VARCHAR(255) NOT NULL DEFAULT 'index,fetch,ai_extract,retain',
+  allowedHosts TEXT NOT NULL,
+  status VARCHAR(25) NOT NULL DEFAULT 'active',
+  expiresAt DATETIME(3) NULL,
+  lastSyncAt DATETIME(3) NULL,
+  lastCursor TEXT NULL,
+  recordCount INT NOT NULL DEFAULT 0,
+  coverageJson TEXT NULL,
+  INDEX(w, status),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE source_records (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  connectionId CHAR(36) NOT NULL,
+  externalId VARCHAR(160) NOT NULL,
+  company VARCHAR(180) NOT NULL,
+  industry VARCHAR(140) NOT NULL DEFAULT '',
+  city VARCHAR(100) NOT NULL DEFAULT '',
+  country VARCHAR(10) NOT NULL DEFAULT '',
+  website VARCHAR(255) NOT NULL DEFAULT '',
+  updatedAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  revision INT NOT NULL DEFAULT 1,
+  licenseStatus VARCHAR(25) NOT NULL DEFAULT 'active',
+  domainApproved TINYINT(1) NOT NULL DEFAULT 0,
+  UNIQUE(w, connectionId, externalId),
+  INDEX(w, connectionId, city, country),
+  INDEX(w, licenseStatus),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w, connectionId) REFERENCES data_sources(w, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE source_sync_batches (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  connectionId CHAR(36) NOT NULL,
+  sessionId VARCHAR(120) NOT NULL,
+  batchId VARCHAR(160) NOT NULL,
+  payloadHash CHAR(64) NOT NULL,
+  insertedCount INT NOT NULL DEFAULT 0,
+  updatedCount INT NOT NULL DEFAULT 0,
+  rejectedCount INT NOT NULL DEFAULT 0,
+  UNIQUE(w, connectionId, batchId),
+  INDEX(w, connectionId, sessionId),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w, connectionId) REFERENCES data_sources(w, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE discovery_idempotency (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  actorId CHAR(36) NOT NULL,
+  idemKey VARCHAR(160) NOT NULL,
+  requestHash CHAR(64) NOT NULL,
+  runId CHAR(36) NOT NULL,
+  UNIQUE(w, actorId, idemKey),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE discovery_row_results (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  runId CHAR(36) NOT NULL,
+  connectionId CHAR(36) NULL,
+  externalId VARCHAR(160) NOT NULL,
+  revision INT NOT NULL DEFAULT 1,
+  company VARCHAR(180) NOT NULL DEFAULT '',
+  domain VARCHAR(255) NOT NULL DEFAULT '',
+  outcome VARCHAR(32) NOT NULL,
+  reason VARCHAR(300) NOT NULL DEFAULT '',
+  score INT NOT NULL DEFAULT 0,
+  scoreBreakdownJson TEXT NULL,
+  candidateId CHAR(36) NULL,
+  companyId CHAR(36) NULL,
+  retryable TINYINT(1) NOT NULL DEFAULT 0,
+  UNIQUE(w, runId, externalId),
+  INDEX(w, runId, outcome),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w, runId) REFERENCES runs(w, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE google_ads_bindings (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  label VARCHAR(140) NOT NULL,
+  formId VARCHAR(120) NOT NULL,
+  keyHash CHAR(64) NOT NULL UNIQUE,
+  service VARCHAR(100) NOT NULL DEFAULT 'website',
+  purpose VARCHAR(80) NOT NULL DEFAULT 'respond_to_quote',
+  repId CHAR(36) NULL,
+  active TINYINT(1) NOT NULL DEFAULT 1,
+  isTestOnly TINYINT(1) NOT NULL DEFAULT 1,
+  UNIQUE(w, formId),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w, repId) REFERENCES reps(w, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE google_ads_test_receipts (
+  w CHAR(36) NOT NULL,
+  id CHAR(36) NOT NULL,
+  created DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  version INT NOT NULL DEFAULT 1,
+  bindingId CHAR(36) NOT NULL,
+  leadId VARCHAR(160) NOT NULL,
+  formId VARCHAR(120) NOT NULL,
+  campaignId VARCHAR(120) NOT NULL DEFAULT '',
+  summary VARCHAR(300) NOT NULL DEFAULT '',
+  payloadJson TEXT NOT NULL,
+  UNIQUE(w, bindingId, leadId),
+  INDEX(w, bindingId),
+  PRIMARY KEY(w, id),
+  FOREIGN KEY (w) REFERENCES workspaces(id),
+  FOREIGN KEY (w, bindingId) REFERENCES google_ads_bindings(w, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

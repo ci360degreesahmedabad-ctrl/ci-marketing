@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { rule, clock, day, name as nameSchema, qualify } from "../../packages/shared/index";
+import {
+  rule,
+  clock,
+  day,
+  name as nameSchema,
+  qualify,
+} from "../../packages/shared/index";
 import { allowed, extract, fixture, live, type Lead } from "./ai";
 import { editor, owner, workspaceLock } from "./auth";
 import { crm, saveDeal, version, write } from "./crm";
@@ -14,6 +20,7 @@ import {
   type Row,
   type Scope,
 } from "./db";
+import { runIndexedDiscovery, type IndexedTransport } from "./google-leads";
 crm.get("/search-rules", async (req, res) => {
   const s = scope(req.user.w);
   res.json({
@@ -264,7 +271,14 @@ export async function tick(w: string, at = new Date()) {
 }
 type Read = (w: string, url: string, brief: string) => Promise<Lead[]>;
 const sample: Read = async () => [fixture("Harbor Freight Demo", 84)];
-export async function work(w: string, read: Read = demo ? sample : extract) {
+export async function work(
+  w: string,
+  read: Read = demo ? sample : extract,
+  indexedTransport?: IndexedTransport,
+) {
+  await scope(w).exec(
+    "UPDATE runs SET status='failed',error='n8n callback expired' WHERE w=? AND status='waiting' AND created<DATE_SUB(UTC_TIMESTAMP(), INTERVAL 2 MINUTE)",
+  );
   const leaseId = id();
   let exhausted = false;
   const job = await tx(async (db) => {
@@ -294,12 +308,32 @@ export async function work(w: string, read: Read = demo ? sample : extract) {
   try {
     const s = scope(w),
       run = await s.get("runs", job.runId),
-      r = await s.get("rules", run.ruleId);
+      manual = run.discovery,
+      r = manual
+        ? { brief: manual.brief, enabled: true, autoAdd: false, version: 1 }
+        : await s.get("rules", run.ruleId);
     check(r.enabled && (demo || live()), "Search paused or unavailable", 403);
-    const sources = await s.list(
-      "SELECT url FROM sources WHERE w=? AND ruleId=?",
-      [r.id],
-    );
+    if (manual?.google) {
+      exhausted = true;
+      throw new Problem(
+        410,
+        "Legacy google_search discovery job retired. Start a new run with an approved Google Cloud index connection or direct URLs.",
+      );
+    }
+    if (manual?.source?.kind === "google_cloud_index") {
+      await runIndexedDiscovery(w, run.id, manual, ingest, indexedTransport, {
+        jobId: job.id,
+        leaseId,
+      });
+      return;
+    }
+    const urls: string[] =
+      manual?.source?.kind === "direct_urls"
+        ? manual.source.urls
+        : manual?.urls || [];
+    const sources = manual
+      ? urls.map((url) => ({ url }))
+      : await s.list("SELECT url FROM sources WHERE w=? AND ruleId=?", [r.id]);
     // Reuse sources finished by an earlier try unless the search changed since.
     const done: Record<string, Lead[]> =
       job.results?.rule === r.version ? job.results.sources : {};
@@ -309,7 +343,13 @@ export async function work(w: string, read: Read = demo ? sample : extract) {
     for (const { url } of sources) {
       if (done[url]) continue;
       try {
-        done[url] = await read(w, url, r.brief);
+        done[url] =
+          manual && demo && read === sample
+            ? [
+                fixture("Westport Packaging Demo", 88),
+                fixture("Oakline Ceramics Demo", 81),
+              ]
+            : await read(w, url, r.brief);
       } catch (e) {
         failed++;
         if (e instanceof Problem) reason = e.message;
@@ -346,11 +386,12 @@ export async function work(w: string, read: Read = demo ? sample : extract) {
         "Lease expired",
         409,
       );
-      check(
-        (await t.get("rules", r.id)).version === r.version,
-        "Search changed",
-        409,
-      );
+      if (!manual)
+        check(
+          (await t.get("rules", r.id)).version === r.version,
+          "Search changed",
+          409,
+        );
       for (const [url, leads] of Object.entries(done))
         for (const lead of leads) await ingest(t, run.id, r, lead, url);
       await t.update("runs", run.id, {
@@ -369,7 +410,9 @@ export async function work(w: string, read: Read = demo ? sample : extract) {
     await tx(async (db) => {
       const t = scope(w, db);
       if ((await t.get("jobs", job.id, true)).leaseId !== leaseId) return;
-      const status = job.tries >= 2 || exhausted ? "failed" : "queued";
+      const permanent = e instanceof Problem && e.status < 500;
+      const status =
+        job.tries >= 2 || exhausted || permanent ? "failed" : "queued";
       await t.update("jobs", job.id, {
         status,
         leaseId: null,

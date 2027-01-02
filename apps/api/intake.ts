@@ -69,6 +69,7 @@ function canonicalPayloadHash(p: FirstPartyEnquiry) {
         name: p.contact.name || "",
         phone: p.contact.phone || "",
         company: p.contact.company || "",
+        website: p.contact.website || undefined,
       },
       service: p.service,
       purpose: p.purpose,
@@ -113,14 +114,20 @@ export async function ingestFirstPartyEnquiry(
     throw new Problem(404, "Unknown form for authenticated binding");
   }
 
-  const payloadHash = canonicalPayloadHash(parsed);
+  // Google Ads creates no stable submission time for retries. Compare the
+  // submitted values independently of our server's receipt timestamp.
+  const payloadHash = canonicalPayloadHash(
+    connector === "google_ads"
+      ? { ...parsed, occurredAt: new Date(0).toISOString() }
+      : parsed,
+  );
   const eventDigest = hash(parsed.eventId).slice(0, 16);
   const digest = subjectDigest(parsed.contact.email, parsed.contact.phone);
   const primaryChannel = parsed.contact.email ? "email" : "phone";
 
   return tx(async (db) => {
     const s = scope(w, db);
-    await workspaceLock(db, w);
+    const workspace = await workspaceLock(db, w);
     const eventRowId = id();
     let duplicate = false;
     try {
@@ -374,6 +381,10 @@ export async function ingestFirstPartyEnquiry(
       queueStatus,
       nextAction,
       status: "open",
+      researchHost: parsed.contact.website
+        ? new URL(parsed.contact.website).hostname
+        : parsed.contact.email?.split("@").pop() || null,
+      researchStatus: workspace.autoResearch ? "queued" : "off",
       responseDueAt,
       escalatedAt: null,
       declinedReason: null,
@@ -793,6 +804,10 @@ intakeCrm.post("/enquiries/:id/withdraw", async (req, res) => {
       key,
       {
         status: "withdrawn",
+        researchStatus: "cancelled",
+        researchData: null,
+        researchHost: null,
+        researchLease: null,
         permissionStatus: "withdrawn",
         queueStatus: "withdrawn",
         marketingOptIn: 0,

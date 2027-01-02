@@ -697,3 +697,30 @@ Executed in exact CI order against a freshly recreated empty `127.0.0.1:33719/as
   - Push to GitHub and GitHub Actions CI verification remain pending interactive GitHub authentication on this workstation.
   - Full transitive dependency SBOM/licence audit, formal IP transfer documentation, production hosting/TLS setup, and two independent live pilot outcomes are still required prior to commercial release or valuation.
 - **Exact next action**: Commit M7–M9 on the feature branch, push interactively to `https://github.com/ci360degreesahmedabad-ctrl/ci-marketing`, open a pull request into `main`, and monitor GitHub Actions (`ci-release.yml`) until green.
+
+---
+
+## D1 — Google Lead Discovery, n8n, Claude & Local Runtime (2027-01-01)
+
+- **Status:** `fixture verified` & `local runtime verified` (live external providers & real website intentionally disconnected)
+- **Scope delivered:**
+  - Retired legacy Antigravity `google_search` path (`apps/api/ai.ts`, `apps/api/research.ts`, `apps/api/leads.ts`, `apps/web/discovery.tsx`); `google: true` returns `422` migration error, legacy queued jobs fail with `410`.
+  - Added additive migration `202701010004_d1_google_lead_discovery` (`data_sources`, `source_records`, `source_sync_batches`, `discovery_idempotency`, `discovery_row_results`, `google_ads_bindings`, `google_ads_test_receipts`).
+  - Implemented `apps/api/google-leads.ts`: source catalog, CSV import, `POST /automation/source-batches` (`sources` machine scope), deterministic server-side scoring (30/20/20/10/20), `GET /api/v1/discovery/runs/:id`, `Idempotency-Key` support on `POST /api/v1/discovery`, and native `POST /webhooks/google-ads/:bindingId` with isolated test receipts.
+  - Added `n8n/source-sync.json`, updated `n8n/prepare.mjs` (6 workflows for native & docker), and added `scripts/local.mjs` (`local:up`, `local:status`, `local:down`, `doctor`) + `npm run test:lead-discovery`.
+  - Updated `apps/web/discovery.tsx` with Google Cloud index selector, city/industry filters, `Require explicit buying intent`, and clear `Demo · fictional directory` labelling.
+  - Documented full D1 proof and live setup checklist in `docs/GOOGLE-LEAD-AUTOMATION.md`.
+- **Verification results (local only — not pushed):**
+  - `npm run lint`: passed (0 errors)
+  - `npm run typecheck`: passed (0 errors)
+  - `npm run build`: passed
+  - `npm run test:lead-discovery`: **2 / 2 passed** (6-row paginated search: 2 new [80, 70], 1 duplicate, 1 blocked, 1 fetch_failed, 1 quarantined; 51-row source sync; zero-result brief; Google Ads test receipt)
+  - `npm test` (clean `astra_test`, all 13 migrations): **26 / 26 passed** (0 failed, 0 skipped)
+  - `node n8n/prepare.mjs native|docker <workspace>`: generated all 6 inactive templates cleanly
+- **Limitations & next owner decision:**
+  - Live Google Cloud Discovery Engine, live Anthropic Claude, live Google Ads HTTPS webhook, and the real agency website remain disconnected by design.
+  - **Next decision needed:** Confirm whether to (1) review and push these local D1 changes to a feature branch on GitHub, or (2) provide a licensed supplier CSV / Google Cloud project ID & servingConfig to run a sandbox test.
+
+## Dashboard discovery verification
+
+Replaced local-only indexed lookup in live mode and the unconditional fetch failure. Added Google Cloud search, per-source permissions, revision checks, bounded company extraction, protected source import, dashboard results and the isolated n8n browser test. Verified two new fictional candidates with scores 80 and 70 and a separate duplicate run. The provider contract check exercised two Google requests, two fixture pages and two Claude requests. Live credentials and provider validation remain outstanding.

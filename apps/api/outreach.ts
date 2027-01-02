@@ -21,6 +21,7 @@ import {
   type Row,
   type Scope,
 } from "./db";
+import { configuredKeys, serviceUrl } from "./n8n";
 import { tick } from "./leads";
 import { activeSkillsForScope } from "./sellbird";
 
@@ -327,47 +328,6 @@ function enabled(channel: string) {
         : process.env.LINKEDIN_APPROVED === "true")
   );
 }
-const machineKeys = z.array(
-  z.object({
-    workspace: z.uuid().toLowerCase(),
-    scope: z.enum(["search", "delivery", "events"]),
-    digest: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/i)
-      .toLowerCase(),
-  }),
-);
-function configuredKeys() {
-  try {
-    const keys = machineKeys.parse(
-      JSON.parse(process.env.MACHINE_KEYS || "[]"),
-    );
-    // Reusing a token across tenants or actions makes its authority ambiguous.
-    if (new Set(keys.map((k) => k.digest)).size === keys.length) return keys;
-  } catch {
-    // Invalid server configuration must never be echoed to callers.
-  }
-  return null;
-}
-
-function serviceUrl(raw: string | undefined) {
-  if (!raw?.trim()) return "";
-  try {
-    const url = new URL(raw);
-    if (
-      !["http:", "https:"].includes(url.protocol) ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    )
-      return "";
-    return url.href.replace(/\/+$/, "");
-  } catch {
-    return "";
-  }
-}
-
 crm.get("/integrations", async (req, res) => {
   const keys = configuredKeys();
   const scopes = [

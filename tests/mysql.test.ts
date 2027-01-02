@@ -21,12 +21,16 @@ test(
     const { seed } = await import("../database/seed");
     t.after(() => pool.end());
     await seed();
+    // Consent, suppression and queue state must never leak across suite runs.
+    const ownerEmail = randomUUID() + "@example.test";
+    const ownerPassword = randomUUID();
+    await register(ownerEmail, ownerPassword, "Queue isolation", "UTC");
     const agent = request.agent(app),
       urlBase = "/api/v1/";
     const login = await agent
-      .post(urlBase + "auth/demo")
+      .post(urlBase + "auth/login")
       .set("x-astra", "1")
-      .send({})
+      .send({ email: ownerEmail, password: ownerPassword })
       .expect(200);
     const post = (path: string, data: object) =>
       agent
@@ -37,6 +41,16 @@ test(
     const me = (await agent.get(urlBase + "workspaces").expect(200)).body;
     const w = me.w,
       s = scope(w);
+    const ruleId = await s.add("rules", {
+      brief: "Find manufacturing companies",
+      zone: "UTC",
+      startAt: "09:00",
+      enabled: 1,
+    });
+    await s.add("sources", {
+      ruleId,
+      url: "https://directory.example/exhibitors",
+    });
     const other = await one(
       "SELECT id FROM workspaces WHERE id<>? AND demo=1 LIMIT 1",
       [w],

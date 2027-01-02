@@ -9,3 +9,6 @@ playwright-report/
 *.pem
 *.key
 .local/
+
+# Local handoff archives and generated exports
+output/

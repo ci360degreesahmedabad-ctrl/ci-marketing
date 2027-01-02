@@ -42,6 +42,7 @@ export async function api(
       "Content-Type": "application/json",
       "X-Astra": "1",
       "X-CSRF": csrf,
+      ...(path==="discovery" && method==="POST" ? {"Idempotency-Key":crypto.randomUUID()} : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
