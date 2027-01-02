@@ -85,8 +85,20 @@ export function write(
 export async function saveDeal(s: Scope, b: Row, key?: string) {
   const { amount, currency, title, due, repId, domain, ...data } =
     company.parse(b);
+  const computedAmount =
+    (amount === "0" || amount === "0.00") &&
+    data.monthlyFee !== null &&
+    data.contractMonths !== null &&
+    data.monthlyFee > 0 &&
+    data.contractMonths > 0
+      ? (data.monthlyFee * data.contractMonths).toFixed(2)
+      : amount;
+  const effectiveDue = due || data.firstContactOn || null;
+  const effectiveTitle =
+    title || (data.serviceToOffer ? `Offer: ${data.serviceToOffer}` : "");
   const fields = {
     ...data,
+    firstContactOn: data.firstContactOn || null,
     repId: repId || null,
     domain: domain || null,
     normalized: normalize(data.name),
@@ -113,16 +125,35 @@ export async function saveDeal(s: Scope, b: Row, key?: string) {
     await s.update("companies", key, fields, version.parse(b.version));
     await s.db.execute(
       "UPDATE opportunities SET amount=?,currency=? WHERE w=? AND companyId=?",
-      [amount, currency, s.w, key],
+      [computedAmount, currency, s.w, key],
     );
     await s.db.execute(
       "UPDATE tasks SET title=?,due=? WHERE w=? AND companyId=?",
-      [title, due || null, s.w, key],
+      [effectiveTitle, effectiveDue, s.w, key],
     );
   } else {
     key = await s.add("companies", fields);
-    await s.add("opportunities", { amount, currency, companyId: key });
-    await s.add("tasks", { title, due: due || null, companyId: key });
+    await s.add("opportunities", {
+      amount: computedAmount,
+      currency,
+      companyId: key,
+    });
+    await s.add("tasks", {
+      title: effectiveTitle,
+      due: effectiveDue,
+      companyId: key,
+    });
+    if (data.decisionMaker) {
+      await s.add("contacts", {
+        companyId: key,
+        name: data.decisionMaker,
+        role: data.decisionMakerRole || "Decision maker",
+        designation: data.decisionMakerRole || null,
+        email: data.publishedEmail || null,
+        phone: data.publishedPhone || null,
+        verified: 0,
+      });
+    }
   }
   return { id: key };
 }
